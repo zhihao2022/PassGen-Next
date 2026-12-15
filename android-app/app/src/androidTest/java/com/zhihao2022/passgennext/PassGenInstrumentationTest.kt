@@ -256,6 +256,25 @@ class PassGenInstrumentationTest {
         }
     }
 
+    /**
+     * 等待 Activity 窗口获得焦点（有界 5s）。剪贴板测试依赖前台焦点：
+     * 焦点未就绪时系统会拒绝/返回空剪贴板内容（Android 10+ 后台限制），
+     * 表现为复制后立即读不到哨兵的时序型失败。
+     */
+    private fun awaitWindowFocus(activity: Activity) {
+        val deadline = SystemClock.uptimeMillis() + 5_000L
+        while (SystemClock.uptimeMillis() < deadline) {
+            val focused = try {
+                runOnMain { activity.hasWindowFocus() }
+            } catch (_: Throwable) {
+                false
+            }
+            if (focused) return
+            SystemClock.sleep(100)
+        }
+        Log.w(TAG, "awaitWindowFocus timed out after 5s; proceeding anyway")
+    }
+
     /** Sleep on the instrumentation thread, then let the UI go idle. */
     private fun sleepAndIdle(ms: Long) {
         SystemClock.sleep(ms)
@@ -839,6 +858,7 @@ class PassGenInstrumentationTest {
     @Test
     fun test05ClipboardCopyAndClear() {
         traced("test05ClipboardCopyAndClear") {
+            awaitWindowFocus(requireActivity())
             val callbacksA = Collections.synchronizedList(mutableListOf<String>())
 
             // 5a: copy sentinel with a 2s timeout; after 2.5s it must be gone.
@@ -1128,6 +1148,7 @@ class PassGenInstrumentationTest {
     @Test
     fun test08ConsecutiveCopy() {
         traced("test08ConsecutiveCopy") {
+            awaitWindowFocus(requireActivity())
             val callbacks = Collections.synchronizedList(mutableListOf<String>())
             val guard: ClipboardGuard = runOnMain {
                 ClipboardGuard(InstrumentationRegistry.getInstrumentation().targetContext)
