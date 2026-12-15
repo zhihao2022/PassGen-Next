@@ -106,10 +106,11 @@ android {
         warningsAsErrors = false
         // 不使用 lint baseline（门禁按 CI 结果调整）。
     }
-}
 
-kotlinOptions {
-    jvmTarget = "17"
+    // kotlinOptions 位于 android{} 内（BaseAppModuleExtension 扩展函数）
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
 
 dependencies {

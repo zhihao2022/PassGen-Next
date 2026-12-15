@@ -117,15 +117,6 @@ jobs:
       - name: Build release
         run: cargo build --locked --release --target ${{ matrix.target }} -p passgen-windows
 
-      # 动态 GUI 测试直接跑本次 release 构建出的 exe (与交付物一致,
-      # 免去先 debug 构建再 release 构建的时间)。脚本纯标准库 ctypes,
-      # 依赖 runner 预装的 python。它对窗口找不到与应用崩溃明确区分:
-      # 进程仍活着但无窗口多半是 runner 会话隔离, 进程早退才是崩溃。
-      # 该步不设 continue-on-error: GUI 会话不可用时必须让 CI 可见失败,
-      # 而不是静默跳过; 脚本内部所有等待都有上限, 不会无限挂起。
-      - name: Dynamic GUI test (release exe)
-        run: python scripts/windows_gui_test.py --exe target/${{ matrix.target }}/release/PassGen-Next.exe
-
       - name: Verify artifact exists
         shell: pwsh
         run: |
@@ -181,3 +172,12 @@ jobs:
           name: PassGen-Next-windows-${{ matrix.arch_label }}
           path: dist-artifact/
           if-no-files-found: error
+
+      # 动态 GUI 测试置于产物上传之后（R5-01）：先留存构建/PE 证据 artifact，
+      # 再跑 GUI 测试；GUI/会话/python 问题使本步失败时证据不丢失，但 job
+      # 仍以失败收尾（不设 continue-on-error，不静默跳过）。脚本纯标准库
+      # ctypes，依赖 runner 预装的 python；其等待均有上限，同步 SendMessageW
+      # 本身无超时是已知边界（R5-02），故 job 级 timeout-minutes 在此兜底。
+      - name: Dynamic GUI test (release exe)
+        timeout-minutes: 10
+        run: python scripts/windows_gui_test.py --exe target/${{ matrix.target }}/release/PassGen-Next.exe
