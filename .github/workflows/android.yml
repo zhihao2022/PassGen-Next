@@ -207,6 +207,22 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
             | tee "$RUNNER_TEMP/debug-cert.txt"
           "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
+          # androidTest APK 同步用同一 debug 密钥重签：构建缓存恢复的 test APK
+          # 可能由旧 runner 的 debug key 签名，与此处密钥不一致时 instrumentation
+          # 会被系统以 Permission Denial 拒绝（run 49457683248 实测）。
+          TEST_APK_SRC="$(find android-app/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)"
+          test -n "$TEST_APK_SRC"
+          echo "androidTest apk source: $TEST_APK_SRC"
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$TEST_APK_SRC" "$RUNNER_TEMP/app-androidtest-aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$DEBUG_KS" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$RUNNER_TEMP/app-androidtest-debugsigned.apk" \
+            "$RUNNER_TEMP/app-androidtest-aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/app-androidtest-debugsigned.apk" \
+            | tee -a "$RUNNER_TEMP/debug-cert.txt"
           mkdir -p test-artifacts
           cp "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
              "test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk"

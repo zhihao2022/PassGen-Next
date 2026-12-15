@@ -6,9 +6,10 @@
 set -ex
 mkdir -p test-artifacts
 adb install -r "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
-TEST_APK="$(find android-app/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)"
+# androidTest APK 已在前一步用同一 debug 密钥重签（见 android.yml Debug-sign 步骤）
+TEST_APK="$RUNNER_TEMP/app-androidtest-debugsigned.apk"
 echo "androidTest apk: $TEST_APK"
-test -n "$TEST_APK"
+test -f "$TEST_APK"
 adb install -r "$TEST_APK"
 adb logcat -c
 echo "--- smoke launch MainActivity ---"
