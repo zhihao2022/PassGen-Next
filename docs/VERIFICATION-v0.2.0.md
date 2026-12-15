@@ -89,5 +89,10 @@ CI 迭代记录（Android 工作流）：`49452625268`（SDK 包名）→ `49453
    模拟器 x86_64 通过不等于真机通过，发布后由维护者补验。
 2. Android API 29/30 低版本仅由 minSdk/lint 的 NewApi 门禁覆盖，未跑对应版本模拟器镜像。
 3. Windows x64 本机仅 `cargo check/clippy`（无 x86_64 链接器），链接与运行证据来自 CI 原生 Runner（已全绿），非本机实测。
-4. 正式 Release 工作流（签名 APK 构建、指纹比对、SBOM、发布汇总）以打 tag 后的本轮运行结果为准；
-   本文档提交时该流水线尚未首次执行，如其失败将按流程修复后重新验证，不预填通过结论。
+4. 正式 Release 工作流已在 tag `v0.2.0`（提交 `3c6a1ef`）执行成功（run 49483271554：
+   verify-version 与三构建 job、publish 全绿；首次运行因 `gradlew` 执行位失败后修复并重指向
+   未发布的 Tag，publish 未产生不完整发布）。Release 资产经本地复验：三产物与
+   `SHA256SUMS.txt` 哈希一致，ARM64 EXE 147,968 字节（`0xAA64`）、x64 EXE 152,064 字节
+   （`0x8664`）、Android APK 370,126 字节且仅含 `lib/arm64-v8a/libpassgen_android.so`，
+   `apksigner-cert.txt` 指纹与上文钉扎值一致。SBOM 两件与 `THIRD_PARTY_LICENSES.md`
+   随 Release 一并发布。
