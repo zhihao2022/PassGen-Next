@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动图标前景：白色钥匙（圆环 + 横轴 + 双齿），居中于自适应图标安全区（72dp）。
+     横向钥匙在任意裁剪形状（圆/方/圆角）下均完整可读。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 圆环：外圆与内圆用 evenOdd 挖空形成环 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M42,54 m-17,0 a17,17 0 1,0 34,0 a17,17 0 1,0 -34,0 M42,54 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0" />
+    <!-- 横轴与齿 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M55,49 L97,49 L97,59 L55,59 Z M82,59 L90,59 L90,70 L82,70 Z M68,59 L76,59 L76,67 L68,67 Z" />
+</vector>

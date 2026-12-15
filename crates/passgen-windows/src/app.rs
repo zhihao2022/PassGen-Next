@@ -34,10 +34,10 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, IsDialogMessageW, KillTimer, LoadCursorW, MessageBoxW,
-    PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
-    BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+    GetSystemMetrics, GetWindowLongPtrW, IsDialogMessageW, KillTimer, LoadCursorW, LoadIconW,
+    MessageBoxW, PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
+    BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
     CBS_HASSTRINGS, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CREATESTRUCTW, CS_HREDRAW,
     CS_VREDRAW, EN_CHANGE, EN_KILLFOCUS, ES_AUTOHSCROLL, GWLP_USERDATA, HMENU, IDCANCEL, IDC_ARROW,
     IDOK, MB_ICONERROR, MB_ICONWARNING, MB_OK, MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN,
@@ -1196,6 +1196,11 @@ pub fn run() -> i32 {
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
     // SAFETY: LoadCursorW 的 IDC_ARROW 是系统预置光标指针常量。
     let cursor = unsafe { LoadCursorW(instance, IDC_ARROW) };
+    // 应用图标（资源 ID 1，见 icon.rc / build.rs）：加载失败时为 null，
+    // 窗口类以无图标方式注册（资源缺失不影响功能，仅外观降级）。
+    // SAFETY: 1 as PCWSTR 是 MAKEINTRESOURCE(1) 惯例的资源 ID 指针，
+    // 不解引用该地址；instance 为当前 exe 模块句柄。
+    let icon = unsafe { LoadIconW(instance, 1 as PCWSTR) };
     let window_class = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         style: CS_HREDRAW | CS_VREDRAW,
@@ -1203,12 +1208,12 @@ pub fn run() -> i32 {
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: instance,
-        hIcon: null_mut(),
+        hIcon: icon,
         hCursor: cursor,
         hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
         lpszMenuName: std::ptr::null(),
         lpszClassName: class_name.as_ptr(),
-        hIconSm: null_mut(),
+        hIconSm: icon,
     };
     // SAFETY: window_class 栈上有效且类名字符串在本调用期间存活。
     let atom = unsafe { RegisterClassExW(&window_class) };

@@ -4,6 +4,8 @@
     <!-- 零权限：本应用完全离线，不声明任何 uses-permission。 -->
 
     <application
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

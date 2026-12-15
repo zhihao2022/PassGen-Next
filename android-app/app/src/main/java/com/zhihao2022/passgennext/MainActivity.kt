@@ -1,5 +1,6 @@
 package com.zhihao2022.passgennext
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -175,21 +176,27 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ 主题与尺寸
 
+    // 用 TypedArray.getColor 解析主题色：属性值多为颜色资源引用，
+    // 必须由 TypedArray 解析成实际色值；直接读 TypedValue.data 会拿到
+    // 资源 ID 当色值，导致文字与背景颜色错乱（真机实测文字不可见）。
+    // 此处属性数组为手写 attr 列表而非 R.styleable.*，lint 的 ResourceType
+    // 检查是误报，故在函数级抑制该项检查。
+    @SuppressLint("ResourceType")
     private fun resolveThemeColors() {
-        // 逐个 resolveAttribute，避免 obtainStyledAttributes 属性数组触发
-        // lint 的 ResourceType（styleable）检查；语义与 getColor 等价。
-        primaryColor = themeColor(android.R.attr.textColorPrimary, Color.BLACK)
-        secondaryColor = themeColor(android.R.attr.textColorSecondary, primaryColor)
-        backgroundColor = themeColor(android.R.attr.windowBackground, Color.WHITE)
-        accentColor = themeColor(android.R.attr.colorAccent, primaryColor)
-    }
-
-    private fun themeColor(attr: Int, fallback: Int): Int {
-        val outValue = TypedValue()
-        return if (theme.resolveAttribute(attr, outValue, true)) {
-            outValue.data
-        } else {
-            fallback
+        val attrs = intArrayOf(
+            android.R.attr.textColorPrimary,
+            android.R.attr.textColorSecondary,
+            android.R.attr.windowBackground,
+            android.R.attr.colorAccent
+        )
+        val typedArray = theme.obtainStyledAttributes(attrs)
+        try {
+            primaryColor = typedArray.getColor(0, Color.BLACK)
+            secondaryColor = typedArray.getColor(1, primaryColor)
+            backgroundColor = typedArray.getColor(2, Color.WHITE)
+            accentColor = typedArray.getColor(3, primaryColor)
+        } finally {
+            typedArray.recycle()
         }
     }
 
