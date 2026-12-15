@@ -2,7 +2,7 @@
 # compileSdk/targetSdk=35、minSdk=29（见 app/build.gradle.kts）
 [versions]
 agp = "8.7.3"
-kotlin = "2.0.21"
+kotlin = "2.5.0"
 junit = "4.13.2"
 # 仪器测试走纯 framework Instrumentation（见 PassGenInstrumentation），不引入 AndroidX 测试库。
 
