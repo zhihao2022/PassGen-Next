@@ -26,13 +26,13 @@ adb install -r "$TEST_APK"
 adb logcat -c
 # timeout 兜底：仪器进程挂起时在 10 分钟后终止 adb 客户端并走失败判定，
 # 避免整场 CI 作业挂满平台上限（run 49458844879 实测无此兜底时挂 90 分钟）。
-timeout 600 adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
+timeout 600 adb shell am instrument -w -r com.zhihao2022.passgennext.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee test-artifacts/instrument.log
 INST_STATUS="${PIPESTATUS[0]}"
 sleep 2
 adb logcat -d > test-artifacts/logcat.txt || true
 echo "instrument exit=$INST_STATUS"
-# 自定义 Instrumentation 以 finish(-1=全过 / -2=有失败) 收尾，
-# am instrument 输出 INSTRUMENTATION_CODE: -1/-2 且 stream 含 passed=X/Y 与逐项 ": FAIL"。
+# 标准 AndroidJUnitRunner 全过时同样以 RESULT_OK(-1) finish，
+# am instrument 输出 INSTRUMENTATION_CODE: -1；失败时看 FAILURES 关键字（下方检查保留）。
 if ! grep -q 'INSTRUMENTATION_CODE: -1' test-artifacts/instrument.log; then
   echo "::error::instrumentation not finished with INSTRUMENTATION_CODE: -1 (see instrument.log artifact)"
   grep -E 'INSTRUMENTATION_CODE|passed=|: FAIL' test-artifacts/instrument.log || true

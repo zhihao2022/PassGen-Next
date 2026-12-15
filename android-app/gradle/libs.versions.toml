@@ -4,10 +4,18 @@
 agp = "8.7.3"
 kotlin = "2.0.21"
 junit = "4.13.2"
-# 仪器测试走纯 framework Instrumentation（见 PassGenInstrumentation），不引入 AndroidX 测试库。
+# 标准 AndroidX Test Runner 组合：ext-junit 1.2.1 与 core/runner 1.6.1 配套
+# （AndroidJUnitRunner @ androidx.test:runner、ActivityScenario @ androidx.test:core、
+#  AndroidJUnit4 @ androidx.test.ext:junit）。仪器测试不再用自定义 Instrumentation 子类。
+androidx-test-ext-junit = "1.2.1"
+androidx-test-core = "1.6.1"
+androidx-test-runner = "1.6.1"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidx-test-ext-junit" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidx-test-core" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidx-test-runner" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -40,8 +40,10 @@ android {
         versionCode = 2
         versionName = "0.2.0"
 
-        // F 的仪器测试入口类（若最终命名不同，由主智能体集成时在此改全名）
-        testInstrumentationRunner = "com.zhihao2022.passgennext.PassGenInstrumentation"
+        // 标准 AndroidX Test Runner（自定义 Instrumentation 子类已在 API35 模拟器
+        // 实测卡在绑定阶段零输出挂起，改用此标准 Runner + JUnit4，见
+        // PassGenInstrumentationTest）
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // 注意：ndk.abiFilters 不在此写死。ABI 由下方 splits 控制，
         // CI 以 cargo-ndk 预构建 .so 到 src/main/jniLibs/<abi>/ 后打包：
@@ -114,6 +116,11 @@ android {
 }
 
 dependencies {
-    // 仅 JVM 单测需要 JUnit4；仪器测试使用纯 framework Instrumentation，零 AndroidX。
+    // JVM 单测用 JUnit4；仪器测试用标准 AndroidX Test Runner + JUnit4
+    // （ext-junit 提供 AndroidJUnit4，test-core 提供 ActivityScenario，
+    // runner 提供 AndroidJUnitRunner 本体并锁定 1.6.1）。
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
 }
