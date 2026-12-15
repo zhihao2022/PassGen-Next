@@ -749,14 +749,22 @@ class PassGenInstrumentationTest {
             val displayView = capture.view
 
             // Phase B: check "show" -> plaintext of length 32, printable ASCII.
-            val shownLength: Int = runOnMain {
+            // 点击与读取拆成两个主线程块并在中间 idle 等待，避免同块内即时读
+            // 到切换前的旧文本；失败消息只带长度/布尔（不含文本内容）。
+            val showCheckedAfterClick: Boolean = runOnMain {
                 val views = collectViews(rootOf(activity))
                 val show = findShowCheckBox(activity, views)
                     ?: throw AssertionError("show-password checkbox not found by text/id")
                 if (!show.isChecked) show.performClick()
+                show.isChecked
+            }
+            idleWait()
+            val shownLength: Int = runOnMain {
                 val text = textOf(displayView)
                 Assert.assertTrue(
-                    "ui flow: shown display is not plaintext",
+                    "ui flow: shown display is not plaintext " +
+                        "(showChecked=$showCheckedAfterClick len=${text.length} " +
+                        "bullets=${isBulletOnly(text)})",
                     !isBulletOnly(text) && text.none { it.code !in 0x21..0x7E }
                 )
                 text.length
@@ -769,11 +777,14 @@ class PassGenInstrumentationTest {
             )
 
             // Phase C: uncheck "show" -> bullets again.
-            val hiddenAgain: Boolean = runOnMain {
+            runOnMain {
                 val views = collectViews(rootOf(activity))
                 val show = findShowCheckBox(activity, views)
                     ?: throw AssertionError("show-password checkbox not found by text/id")
                 if (show.isChecked) show.performClick()
+            }
+            idleWait()
+            val hiddenAgain: Boolean = runOnMain {
                 isBulletOnly(textOf(displayView))
             }
             idleWait()
@@ -784,11 +795,15 @@ class PassGenInstrumentationTest {
 
             // Phase D: uncheck uppercase -> password invalidated (empty or
             // bullets) and, if a copy button exists, it must be disabled.
-            val phaseD: Triple<Boolean, Boolean?, Boolean> = runOnMain {
+            runOnMain {
                 val views = collectViews(rootOf(activity))
                 val upper = findUpperCheckBox(activity, views)
                     ?: throw AssertionError("uppercase checkbox not found by text/id")
                 if (upper.isChecked) upper.performClick()
+            }
+            idleWait()
+            val phaseD: Triple<Boolean, Boolean?, Boolean> = runOnMain {
+                val views = collectViews(rootOf(activity))
                 val displayText = textOf(displayView)
                 val cleared = displayText.isEmpty() || isBulletOnly(displayText)
                 val copy = findCopyButton(activity, views)
