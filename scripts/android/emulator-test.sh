@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Android Emulator 仪器测试脚本（由 android.yml 在模拟器步骤内调用）。
+# 独立成文件的原因：reactivecircus/android-emulator-runner 逐行执行内嵌
+# script，shell 变量无法跨行保持（run 49457049982 实测 TEST_APK 跨行丢失）；
+# 单行调用本脚本后全部状态在同一 bash 进程内。
+set -ex
+mkdir -p test-artifacts
+adb install -r "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
+TEST_APK="$(find android-app/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)"
+echo "androidTest apk: $TEST_APK"
+test -n "$TEST_APK"
+adb install -r "$TEST_APK"
+adb logcat -c
+echo "--- smoke launch MainActivity ---"
+adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
+adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
+INST_STATUS="${PIPESTATUS[0]}"
+sleep 2
+adb logcat -d > test-artifacts/logcat.txt || true
+echo "instrument exit=$INST_STATUS"
+# 自定义 Instrumentation 以 finish(-1=全过 / -2=有失败) 收尾，
+# am instrument 输出 INSTRUMENTATION_CODE: -1/-2 且 stream 含 passed=X/Y 与逐项 ": FAIL"。
+if ! grep -q 'INSTRUMENTATION_CODE: -1' test-artifacts/instrument.log; then
+  echo "::error::instrumentation not finished with INSTRUMENTATION_CODE: -1 (see instrument.log artifact)"
+  grep -E 'INSTRUMENTATION_CODE|passed=|: FAIL' test-artifacts/instrument.log || true
+  exit 1
+fi
+if grep -Eq ': FAIL$|: FAIL[[:space:]]' test-artifacts/instrument.log; then
+  echo "::error::instrumentation has per-item FAIL (see instrument.log artifact)"
+  exit 1
+fi
+if grep -q 'FAILURES' test-artifacts/instrument.log; then
+  echo "::error::instrumentation reported FAILURES (see instrument.log artifact)"
+  exit 1
+fi
+if grep -Eq 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt; then
+  echo "::error::logcat contains FATAL/ANR/UnsatisfiedLinkError (see logcat.txt artifact)"
+  grep -E 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt || true
+  exit 1
+fi
+if [ "$INST_STATUS" -ne 0 ]; then
+  echo "::error::am instrument exited non-zero: $INST_STATUS"
+  exit 1
+fi
+echo "emulator instrumentation completed without FAILURES/FATAL"

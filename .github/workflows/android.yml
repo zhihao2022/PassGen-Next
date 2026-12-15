@@ -235,49 +235,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: |
-            set -x
-            mkdir -p test-artifacts
-            adb install -r "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
-            TEST_APK="$(find android-app/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)"
-            echo "androidTest apk: $TEST_APK"
-            test -n "$TEST_APK"
-            adb install -r "$TEST_APK"
-            adb logcat -c
-            echo "--- smoke launch MainActivity ---"
-            adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
-            adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
-            INST_STATUS="${PIPESTATUS[0]}"
-            sleep 2
-            adb logcat -d > test-artifacts/logcat.txt || true
-            echo "instrument exit=$INST_STATUS"
-            # F 的自定义 Instrumentation 以 finish(-1=全过 / -2=有失败) 收尾，
-            # am instrument 输出 INSTRUMENTATION_CODE: -1/-2 且 stream 含 passed=X/Y 与逐项 ": FAIL"。
-            # am 本身退出码不保证反映测试成败，故以 CODE 行与逐项 FAIL 为准（待首跑核对输出格式）。
-            if ! grep -q 'INSTRUMENTATION_CODE: -1' test-artifacts/instrument.log; then
-              echo "::error::instrumentation 未以 INSTRUMENTATION_CODE: -1 收尾（可能失败或未完成，见 instrument.log artifact）"
-              grep -E 'INSTRUMENTATION_CODE|passed=|: FAIL' test-artifacts/instrument.log || true
-              exit 1
-            fi
-            if grep -Eq ': FAIL$|: FAIL[[:space:]]' test-artifacts/instrument.log; then
-              echo "::error::instrumentation 存在逐项 FAIL（见 instrument.log artifact）"
-              exit 1
-            fi
-            if grep -q 'FAILURES' test-artifacts/instrument.log; then
-              echo "::error::instrumentation reported FAILURES (see instrument.log artifact)"
-              exit 1
-            fi
-            if grep -Eq 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt; then
-              echo "::error::logcat 中出现 FATAL/ANR/UnsatisfiedLinkError（见 logcat.txt artifact）"
-              grep -E 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt || true
-              exit 1
-            fi
-            if [ "$INST_STATUS" -ne 0 ]; then
-              echo "::error::am instrument 非零退出: $INST_STATUS"
-              exit 1
-            fi
-            echo "emulator instrumentation completed without FAILURES/FATAL"
-
+          script: bash scripts/android/emulator-test.sh
       # ---- 产物：仅测试产物，命名明确标注 unsigned/debugsigned，不得与正式发布混淆 ----
       - name: Upload x86_64 TEST APK (debug-signed, unsigned-origin release test build)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
