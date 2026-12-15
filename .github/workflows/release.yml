@@ -485,13 +485,13 @@ jobs:
         run: cargo fetch --locked
 
       - name: Download windows-arm64 artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-arm64
           path: release-assets
 
       - name: Download windows-x64 artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-x64
           path: release-assets
@@ -499,7 +499,7 @@ jobs:
       # android artifact 含正式 APK 及 apksigner-cert.txt、
       # sbom-android-dependencies.txt、zipalign/aapt2 校验文本，一并装入。
       - name: Download android-arm64 artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-arm64
           path: release-assets
