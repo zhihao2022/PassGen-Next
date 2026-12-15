@@ -1,5 +1,7 @@
 # PassGen-Next v0.1.0 验收记录
 
+> 历史记录：本文仅记录 v0.1.0。
+
 日期：2026-12-14。环境：本机 ARM64 设备（NVIDIA RTX Spark N1X，ARM64），Windows 11（Build 28000），
 `rustc/cargo 1.99.1`，目标 `aarch64-pc-windows-msvc`（原生 ARM64 构建与运行，非转译）。
 

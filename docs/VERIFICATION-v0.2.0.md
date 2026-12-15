@@ -1,5 +1,7 @@
 # PassGen-Next v0.2.0 验收记录
 
+> 历史记录：本文仅记录 v0.2.0。v0.2.1 的发行资产、CI 状态与已知问题见 [CHANGELOG.md](../CHANGELOG.md) 和 GitHub Releases。
+
 日期：2026-12-15。基线：v0.1.0（提交 `2243b63`）；v0.2.0 发布提交以最终 Tag 为准。
 
 ## 范围

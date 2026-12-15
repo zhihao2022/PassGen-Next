@@ -1,91 +1,132 @@
-# 安全策略
+# Security Policy
 
-## 支持的版本
+[English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md)
 
-| 版本      | 安全支持                     |
-| --------- | ---------------------------- |
-| v0.2.x    | 支持（发布安全修复）         |
-| v0.1.x    | 不再单独发布修复，请升级到 v0.2.x |
-| 其他版本  | 不支持，请升级到 v0.2.x      |
+## Supported versions
 
-## 报告安全漏洞
+| Version | Security support |
+|---|---|
+| 0.2.x | Supported. Security fixes are released from this line. |
+| 0.1.x | No separate fixes. Upgrade to 0.2.x. |
+| Other versions | Not supported. Upgrade to the latest release. |
 
-请通过 GitHub **Private Vulnerability Reporting** 私下报告漏洞：进入本仓库的 Security 页面，选择 “Report a vulnerability” 提交给维护者。
+Only release artifacts published on the [GitHub Releases page](https://github.com/zhihao2022/PassGen-Next/releases) are supported. CI test artifacts and locally built packages are not release builds.
 
-请勿在公开 Issue 中粘贴：
+## Reporting a vulnerability
 
-- 可直接利用的漏洞细节或可运行的 POC；
-- 任何真实或样本密码、随报告生成并可能被他人使用的口令、剪贴板内容。
+GitHub **Private Vulnerability Reporting** is enabled for this repository. Use the **Security** tab and select **Report a vulnerability** to contact the maintainers privately. If private reporting is unavailable, do not post details in a public issue:
 
-报告时请尽量提供：影响的版本、复现步骤（请做脱敏处理，不要包含真实密码）、预期行为与实际行为、影响范围的初步评估。维护者会在确认后评估、修复并在发布修复版本时协调披露；报告者的署名方式由报告者决定。若仓库尚未启用 Private Vulnerability Reporting，请勿直接公开细节，可先在 Issue 中只留一句“希望私下报告一个安全问题”而不含任何细节，等待维护者与你私下联系。
+<https://github.com/zhihao2022/PassGen-Next/security/advisories/new>
 
-## 威胁模型
+Do **not** open a public issue containing vulnerability details or a proof of concept. Do **not** include:
 
-### 防御目标
+- real passwords, clipboard contents, or credentials that could be reused;
+- generated passwords that are still in use;
+- unredacted logs, screenshots, or crash dumps containing secrets.
 
-本程序针对的是“在受系统本身可信的单机/单设备上，自己生成口令时可能踩的坑”，具体要防：
+Use synthetic test values and redact platform identifiers where they are not relevant. A useful report includes:
 
-- **防误复制粘贴泄露**：密码点“复制”后若忘记清理，长期留在剪贴板里会被不小心粘到聊天窗口、文档等地方。本程序对剪贴板有定时自动清除（15 / 30 / 60 秒可选），并在清除前确认当前剪贴板内容仍是本程序写入的内容（Windows 端比对剪贴板序列号，Android 端比对内容哈希）才清除。
-- **防屏幕旁窥**：密码默认隐藏显示，不主动在屏幕上常驻显示明文。Windows 端需主动点开显示；Android 端另外设置 `FLAG_SECURE` 防截屏/录屏窥看显示区，并在切到后台时自动切回隐藏。
-- **防剪贴板历史 / 云同步默认留存**：复制时做敏感标记声明该内容不要被纳入剪贴板历史或云同步（Windows 端为 Windows 敏感剪贴板标记，Android 端为 `EXTRA_IS_SENSITIVE`），最终行为以系统与各应用实现设置为准，见已知限制一节背景。
-- **防内存残留**：密码及副本使用后以清零方式尽力清除内存残留（`Zeroizing` / 数组填零），参数一变更当前密码即作废。
-- **防备份外流（Android）**：Android 端禁止系统备份与设备迁移，密码相关状态不通过备份离开设备（见下文“Android 平台说明”）。
-- **缩小攻击面（Android）**：正式 APK 声明零权限，不申请网络等权限，离线运行。
+- the affected version and platform;
+- reproduction steps with secrets removed;
+- expected and actual behavior;
+- an initial assessment of impact and preconditions.
 
-### 明确不防御
+Maintainers will assess the report, prepare a fix where warranted, and coordinate disclosure after a release is available. Attribution is at the reporter's choice. This project does not promise a fixed response time.
 
-以下情形**不在**本程序的防御能力范围内，请按“系统已被视为可信”来理解其边界：
+## Threat model
 
-- **恶意本地进程、调试器、系统级内存读取**：同一系统内以管理员或调试接口读取本进程内存的程序；
-- **屏幕捕获、录屏、远程桌面围观**：系统层截屏或录像能绕过“默认隐藏”；
-- **键盘记录**：你在别处输入密码时被记录，与本程序无关；
-- **已被入侵的系统**：操作系统、驱动或安全软件本身被攻破时；
-- **用户主动显示密码后被肩窥**：你主动点开显示、把窗口留在公共环境，程序无法替你保管；
-- **操作系统本身**：包括 Windows 剪贴板服务/历史功能的实现、系统账户与页面文件等。
+### Goals
 
-Android 平台的明确不防御项（补充上列条目）：
+PassGen-Next is designed for a trusted device where the operating system itself is not compromised. Within that boundary, it aims to:
 
-- **已 root 的设备**：root 后其它应用或工具可以读取剪贴板、进程内存乃至屏幕内容，并可绕过 `FLAG_SECURE` 等应用层保护，本程序对此不提供任何保证；
-- **恶意输入法 / 无障碍服务**：IME 与无障碍服务能接触屏幕文本与你的输入（包括你在别处输入的密码），不在本程序防御范围内；请只使用可信输入法，并留意无障碍服务授权；
-- **截屏类恶意应用与屏幕捕获**：`FLAG_SECURE` 只拦截普通截屏/录屏路径；被你授权的屏幕捕获类应用、系统级捕获或 root 工具仍可获取画面，用户主动显示密码期间尤甚；
-- **Android 系统 / 设备厂商实现**：系统剪贴板服务、厂商剪贴板历史/云同步、后台剪贴板访问限制等行为以系统版本与 OEM 实现为准，应用无法强制一致性；
-- **第三方应用不尊重敏感标记**：`EXTRA_IS_SENSITIVE` 是声明而非强制（见下文），恶意或不合规应用可忽略它。
+- **Reduce accidental clipboard exposure.** After **Copy**, the password is scheduled for clearing after 15, 30, or 60 seconds. Before clearing, the application checks that the clipboard still contains its own value: Windows compares the clipboard sequence number; Android compares a SHA-256 hash.
+- **Reduce shoulder-surfing exposure.** Passwords are hidden by default. Both clients require an explicit reveal action (`显示密码`). Android additionally sets `FLAG_SECURE` and hides the password again when the app moves to the background.
+- **Reduce retention in clipboard history and cloud sync by default.** Copy operations set platform sensitive-content markers. These are requests; final behavior depends on the operating system, device vendor, and other applications.
+- **Reduce sensitive-memory residue.** Rust sensitive buffers use `Zeroizing` and explicit array clearing where possible. Changing any generation parameter invalidates the current password.
+- **Prevent backup exfiltration on Android.** The app sets `allowBackup=false` and supplies backup/data-extraction rules that exclude its data.
+- **Minimize the Android attack surface.** The release APK declares no permissions, including no network permission, and the release pipeline rejects an APK that declares any permission.
 
-## 设计决策
+### Explicit non-goals
 
-- **CSPRNG**：使用通过 `getrandom` 获取的操作系统随机源生成密码，不使用伪随机数、时间种子或固定种子。
-- **拒绝采样去偏**：使用拒绝采样将随机字节映射到字符集，避免直接取模造成的分布偏置（模偏差）。
-- **使用后清零**：敏感字符串以 `Zeroizing` 管理，密码生成、复制、失效后尽力清零内存副本；这仍不能保证进程外（转储、页面文件等）不存在残留，见上节。
-- **不落盘**：不写密码、选项或历史到磁盘，不做持久化。
-- **不联网、无日志**：程序不建立网络连接，不做遥测，也不写日志，避免密码或其派生信息落入日志文件或被发送出去。
-- **剪贴板序列号防误清他人内容（Windows）**：定时清除前比较剪贴板序列号，只有仍为本程序写入的内容时才清除，避免把你后来自己复制的其他内容误删。登记序列号须在关闭剪贴板后读取（关锁时系统合成格式会使序号再次变化），该瞬间存在微秒级竞态窗口：若有其它进程恰在窗口内写入，极端情况下可能误判归属（概率可忽略，后果是误清而非泄密）。
-- **敏感剪贴板标记 + 定时清除（Windows）**：复制时按 Windows 的敏感内容标记声明排除剪贴板历史/云同步，并配合可选的定时自动清除；两层共同作用，最终是否记录仍以系统设置为准。
-- **默认隐藏 + 参数变更即失效**：密码默认不显示；改变长度或字符选项后已生成密码立即失效，必须重新生成，避免误用与当前参数不一致的旧密码。
-- **依赖最小化与审计**：核心生成逻辑与平台层分离，依赖限于 `getrandom`、`zeroize` 与 `windows-sys`；CI 中运行 `cargo audit` 与 `cargo deny check`（见 `deny.toml`），对漏洞告警与许可做持续检查。
+The following are outside the project's defensive boundary:
 
-## Android 平台说明
+- malicious local processes, debuggers, or system-level memory inspection;
+- screen capture, recording, remote-desktop observation, or a person looking at a deliberately revealed password;
+- keyloggers and other software that captures input outside this application;
+- a compromised operating system, driver, firmware, or security product;
+- page files, crash dumps, hibernation files, or OS-managed copies;
+- the Windows clipboard service and its history/cloud features;
+- Android system or OEM behavior that ignores clipboard markers or imposes different background restrictions.
 
-- **零权限**：Android 清单不声明任何 `uses-permission`（发布构建以 `aapt2 dump permissions` 校验为空为门禁），应用完全离线、不联网。权限最小化同时缩小了被诱导滥用的面。
-- **禁止备份**：清单设置 `allowBackup=false`，并在 API 31+ 的数据提取规则（含云备份与设备迁移）与 API <31 的备份规则中均排除全部内容（双保险）。这属于应用层声明，防的是经系统备份通道把状态带离设备；它不保护已 root 设备上的文件系统直接读取（见上节）。
-- **FLAG_SECURE**：唯一 Activity 窗口设置 `FLAG_SECURE`，禁止普通截屏/录屏获取显示区内容、并阻止系统把含明文的窗口缩略图留在最近任务界面；同时应用切到后台（`onPause`）时自动切回隐藏状态。用户主动授权的捕获方式与 root 工具不在其保护范围内（见上节）。
-- **剪贴板敏感标记（`EXTRA_IS_SENSITIVE`）的语义与实际范围**：复制时以 `ClipDescription.EXTRA_IS_SENSITIVE`（API 29 起，本应用 `minSdk=29`）声明内容敏感，请求系统与其它应用不要把内容纳入剪贴板预览、剪贴板历史或云同步等留存路径。这项标记仅是一项**声明**：读取它的应用可以选择尊重或不尊重，恶意或不合规应用可忽略它；它不是加密，也不是访问控制，不能阻止已获准读取剪贴板的应用读到内容。最终行为取决于系统、设备厂商实现与各应用策略。
-- **定时清除的归属确认**：Android 端不保存明文副本，只保存待清除任务的内容 SHA-256 哈希与随机标记；到期时读取当前剪贴板首个文本项算哈希比对，完全一致才清除，不一致绝不清除当前内容（它可能已是用户后来复制的新内容）。读到「无法确认归属」（前台仍无可读文本等）时不盲目清除、不无限重试，会提示你手动清除。
-- **后台无法清除时的延迟重试、无后台服务绕过**：Android 10 起后台应用读取剪贴板受限。本应用在后台（`onPause` 后）不读取、不清除剪贴板，只登记状态；若到期回调在后台触发则保留待清除任务，等应用回到前台（`onResume`）后再补做一次安全的比对清除。本应用不启动后台服务、不使用后台线程去绕过该系统限制——这是刻意的取舍：延迟清理的代价（见下条）由用户知情并通过尽快粘贴、使用后手动清除来对冲。
-- **进程退出后剪贴板滞留风险**：真正销毁（`onDestroy` 且非配置变更）时取消待清除任务并丢弃哈希记录，但不强行清除剪贴板（此时无法再确认当前内容是否仍为本应用写入，贸然清除可能误删你的其它内容）。旋转等配置变更时，界面会重建但剪贴板守卫实例被保留（只持应用上下文与哈希、不含明文），未到期任务继续计时、回到前台后仍可按归属比对清除；新实例的密码显示状态为空、须重新生成。若进程在 15/30/60 秒到期前退出（例如被系统回收或用户划掉），密码会滞留在系统剪贴板中，直到被其它复制内容覆盖或你手动清除。请在生成后尽快完成粘贴，并等待自动清除生效或手动清除/覆盖剪贴板。
-- **读后清除竞态**：系统没有「比对成功才原子清除」的 API；读取文本、计算哈希、调用清除是三个连续动作。另一进程若恰好在窗口内写入新内容，本应用可能把刚被替换的内容清掉；后果是误清而非泄密（替换发生在读取之前则哈希不相等，不会清除新内容）。窗口极短，但无法消除，如实披露如上。
-- **JVM / GUI / OS 内部副本不可完全擦除**：Kotlin 的 `String` 不可变、无法清零（本应用只能做到不把明文 `String` 存入字段、用后丢弃引用，并清零其字节数组副本）；显示时传入文本控件的是副本数组，但 Android `TextView` 等 GUI 控件内部会构造并持有 `String` 副本；输入法与系统剪贴板服务同样持有自己的副本。这些进程内/系统内副本只能等待 GC 或系统回收，应用层清零覆盖不到，与下条披露一致。
-- **内存残留的统一披露**：Rust 原生层持有的密码以数组长持并在使用后清零，JVM 层另有上述不可擦除副本；操作系统崩溃转储、页面文件、其它本地程序读取内存等不在可控范围内（与“明确不防御”一节一致）。
+Android-specific non-goals:
 
-## 签名说明
+- **Rooted devices.** Root tools can read clipboard, process memory, and screen content, and may bypass `FLAG_SECURE`.
+- **Malicious input methods or accessibility services.** An IME or accessibility service can observe screen text and input, including passwords typed elsewhere.
+- **Authorized screen-capture apps.** `FLAG_SECURE` blocks ordinary screenshot and recording paths, not capture that the user has explicitly authorized, system-level capture, or root tooling.
+- **Third-party apps that ignore sensitive markers.** `EXTRA_IS_SENSITIVE` is advisory; a malicious or non-compliant app can ignore it.
+- **Android/OEM clipboard implementations.** Background clipboard access, vendor clipboard history, and cloud sync vary by OS version and device.
 
-- **Android**：正式 Release APK 由项目专用固定密钥签名（密钥本身不在仓库内，仅在正式发布流水线中以 CI secret 注入）。核对身份请以 Release 页同包附件 `apksigner-cert.txt`（`apksigner verify --print-certs` 的证书 SHA-256 指纹输出）为准；文档与发行说明中如公布指纹，以该附件为准。后续版本保持同一签名与 applicationId 才可覆盖安装升级；签名不一致时系统会拒绝覆盖，请勿强行卸载后改装「同名」包并以为是同一来源。
-- **Windows**：正式 EXE **未做 Authenticode 数字签名**，不会有可核对的数字签名发布者。如实说明为避免误解：完整性请用同包 `SHA256SUMS.txt` 校验，来源请认准本仓库 Releases 页面；SmartScreen 的未知发布者提示是未签名的正常后果，不应被当作「已验证发行者」处理。
+## Design decisions
 
-## 用户须知
+- **Operating-system CSPRNG.** Random bytes come from the operating system through `getrandom`. There is no fallback to a userspace PRNG, time seed, or fixed seed.
+- **Unbiased mapping.** Random bytes are mapped to the character set with rejection sampling (`T = 256 - (256 mod N)`), avoiding modulo bias. When type constraints are enabled, a complete candidate is generated and checked; incomplete candidates are discarded and regenerated rather than patched by insertion or replacement.
+- **Bounded retries.** Generation has attempt and per-candidate batch limits, so a broken random source fails closed instead of looping forever.
+- **Zeroization with stated limits.** Sensitive Rust strings and buffers are managed with `Zeroizing` or cleared after use. This does not remove copies held outside the Rust allocation, such as OS, runtime, JVM, GUI, IME, or clipboard-service copies.
+- **No persistence, network, or logging.** The application does not write passwords, parameters, or history to disk. It does not make network requests, collect telemetry, or write application logs.
+- **Windows clipboard ownership check.** The clipboard token stores only the sequence number captured after `CloseClipboard` — it is read after closing because formats synthesized by the system on close increment the sequence again. At expiry, the sequence number is compared while the clipboard is open, and the clipboard is cleared only when it still matches. If the process crashes or is forcibly terminated before the timer fires, the timer is lost and the password may remain in the clipboard. A microsecond-scale window exists between closing the clipboard and reading the sequence number; if another process writes in that window, the token can be misattributed. The consequence is an erroneous clear, not disclosure.
+- **Windows sensitive-content markers.** Copy sets `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, and `CanUploadToCloudClipboard` as a single fail-closed operation. If marker registration or assignment fails, the copy is aborted. Whether Windows, enterprise policy, or third-party clipboard tools honor the markers is outside the app's control.
+- **Hidden by default and invalidation.** A password is not displayed until explicitly revealed. Changing length or character options clears the current password and disables copying until a new password is generated (on Android, a committed slider change applies on release while dragging only previews the value).
+- **Minimal dependencies and continuous checks.** The Rust core's direct external dependencies are `getrandom` and `zeroize`; the Windows client uses `windows-sys`. CI runs `cargo audit` and `cargo deny check` in addition to formatting, tests, and Clippy.
+- **No independent audit claim.** No independent third-party security audit has been published. This document describes the implementation and its limits; it is not a certification or a guarantee.
 
-- 在你信任、没有恶意本地程序的设备上使用，并在生成后尽快粘贴到目标应用、等待剪贴板自动清除。
-- Android 上若在定时清除到期前会切到后台或退出应用，请在粘贴后手动清除剪贴板（或复制一条无关内容覆盖），不要依赖自动清除必然执行。
-- 需要查看密码时再主动显示；显示期间注意周围环境，查看后及时隐藏（以界面实际控件为准）。
-- 本程序只负责“生成口令”这一环，密码的保存、保管与各站点重复使用问题不在其防御范围内；建议生成后存入你的密码管理器。
+## Android platform notes
 
-> 本文档的承诺以当前版本 v0.2.x 为范围；更细的安全变更将在 Release 说明中记录。
+- **Zero permissions.** The manifest declares no `uses-permission` entries. The release workflow verifies this with `aapt2 dump permissions` and rejects any permission. The app has no `INTERNET` permission and operates offline.
+- **Backup disabled.** The manifest sets `allowBackup=false`; the API 31+ data-extraction rules exclude cloud backup and device transfer, and the legacy backup rules exclude the app's root data domain. The app does not persist passwords or generation parameters. This is an application-layer control; it does not protect a rooted device whose filesystem is read directly.
+- **`FLAG_SECURE`.** The single Activity sets `FLAG_SECURE`, which blocks ordinary screenshots/recording of its window and prevents plaintext window thumbnails from being stored in the recent-tasks UI. On `onPause`, a revealed password is hidden again. User-authorized capture and root tooling are not blocked.
+- **`EXTRA_IS_SENSITIVE`.** On API 29+, copy operations set `ClipDescription.EXTRA_IS_SENSITIVE` to request that the system and other apps exclude the value from clipboard previews, history, and cloud sync. It is a declaration, not encryption or access control. Apps can ignore it, and apps authorized to read the clipboard can still read the value.
+- **Ownership check.** Android does not keep a plaintext copy for the timer. It stores a random nonce and the SHA-256 of the UTF-8 password bytes. At expiry, it reads the first text item only while in the foreground, hashes it, and clears the clipboard only on an exact match. A non-match is never cleared because it may be newer user content.
+- **Background deferral.** Android 10+ restricts clipboard reads by background apps. PassGen-Next does not read or clear the clipboard while backgrounded and does not start a background service to bypass the restriction. If a timer expires in the background, the task is retained and retried after `onResume`. If the clipboard cannot be read after bounded foreground retries, the app does not guess: it discards the task and asks the user to clear the clipboard manually.
+- **Process exit.** On genuine destruction (`onDestroy` while finishing), pending callbacks are cancelled and the stored hash/nonce are discarded, but the clipboard is not forcibly cleared because ownership can no longer be confirmed. If the process exits before the timer fires, the password may remain in the system clipboard until overwritten or cleared manually. On configuration changes such as rotation, the guard (`ClipboardGuard`) is retained — pending tasks keep timing and can still clear after the app returns to the foreground, and the retained guard holds only the application context, a nonce, and the content hash; the recreated Activity does not retain the password and must generate a new one.
+- **Read/compare/clear race.** Android provides no atomic compare-and-clear API. Reading the text, hashing it, and calling `clearPrimaryClip()` are separate steps. If another process writes between the read and the clear, the app may clear the newly written value. The window is very short, and the result is an erroneous clear rather than disclosure.
+- **Unavoidable copies.** Kotlin `String` is immutable and cannot be zeroized. The app avoids storing plaintext in fields and clears byte-array copies it owns, but `TextView`, the IME, the JVM/GC, and the system clipboard service can retain their own copies. Rust-side buffers are cleared, but crash dumps, page files, and other-process memory reads remain outside the app's control.
+
+## Release signing
+
+### Android
+
+Release APKs are signed with the project's fixed release key. The key is not stored in the repository; it is injected into the release workflow from CI secrets. The workflow verifies the signing certificate's SHA-256 fingerprint against the pinned public value and refuses to publish on a mismatch.
+
+The authoritative certificate output is the `apksigner-cert.txt` asset attached to each release. For v0.2.1, the certificate is:
+
+```text
+Signer #1 certificate DN: CN=PassGen-Next, O=PassGen-Next, C=CN
+Signer #1 certificate SHA-256 digest: 1c3ae2dfe08184d19421b0f6fff5a121067dd81129cde1720b6af2153c58d5b2
+```
+
+The colon-separated form is:
+
+```text
+1C:3A:E2:DF:E0:81:84:D1:94:21:B0:F6:FF:F5:A1:21:06:7D:D8:11:29:CD:E1:72:0B:6A:F2:15:3C:58:D5:B2
+```
+
+Future releases must keep the same signing key and `applicationId` (`com.zhihao2022.passgennext`) to support in-place upgrades. Android rejects an update signed by a different key. Do not uninstall a legitimate installation just to install a same-named APK from another source.
+
+### Windows
+
+Windows executables are **not Authenticode-signed**. Windows will not show a verified publisher, and SmartScreen may warn about an unknown publisher. This is expected. Verify the SHA-256 against `SHA256SUMS.txt`, and obtain the file from this repository's Releases page.
+
+### Integrity versus identity
+
+A matching SHA-256 proves that a file is byte-for-byte the file referenced by the checksum. It does **not** prove who published it: anyone who can replace both the file and the checksum can produce a matching pair. Likewise, an APK signature proves continuity with the project's release key, not that the software has been audited or is free of defects. Detailed verification commands are in [docs/verification.md](docs/verification.md).
+
+## User guidance
+
+- Use the app on a device you trust that is free of malicious local software, including a trusted input method.
+- Paste the password into its destination promptly. Do not rely on automatic clearing as a guarantee.
+- On Android, if you background or exit the app before the timer fires, clear the clipboard manually after pasting.
+- Reveal a password only when necessary, be aware of your surroundings while it is visible, and re-hide it promptly afterwards.
+- After pasting, consider overwriting the clipboard with unrelated content.
+- PassGen-Next generates passwords; it does not store or manage them. Save generated passwords in a password manager.
+
+This policy applies to the current 0.2.x release line. Security-relevant changes are recorded in the release notes.

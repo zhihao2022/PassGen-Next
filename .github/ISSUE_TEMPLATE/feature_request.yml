@@ -1,0 +1,59 @@
+name: Feature request
+description: Suggest an improvement within the project's scope
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        PassGen-Next is a password **generator**, not a password manager. Requests for vaults, accounts, cloud sync, password history, or telemetry are out of scope. Please keep proposals focused on offline password generation and the native Windows/Android clients.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem are you trying to solve? Describe the current limitation rather than only the proposed UI.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like. Note any security or cross-platform implications.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Relevant area
+      options:
+        - Windows client
+        - Android client
+        - Shared Rust core
+        - Both clients
+        - Build and CI
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional. Describe workarounds or other approaches you considered.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Pre-submission checks
+      options:
+        - label: I have searched existing issues and this is not a duplicate.
+          required: true
+        - label: This request does not require storing generated passwords, network access, telemetry, or a password-manager feature.
+          required: true
+        - label: I have not included real passwords or other secrets in this request.
+          required: true

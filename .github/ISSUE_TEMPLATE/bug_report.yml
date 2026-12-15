@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a reproducible problem with PassGen-Next
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not report security vulnerabilities here.** Use the private reporting link on the new-issue page or follow [SECURITY.md](https://github.com/zhihao2022/PassGen-Next/blob/main/SECURITY.md). Never paste real passwords, clipboard contents, or unredacted secrets into an issue.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 11 ARM64
+        - Windows x64
+        - Android ARM64-v8a
+        - Build or CI
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: PassGen-Next version
+      description: Use the release tag shown on GitHub Releases, or the commit for a local build.
+      placeholder: v0.2.1
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and device
+      description: Include the OS version and, for Android, the device model and ABI. Redact identifiers you do not want to publish.
+      placeholder: Windows 11 24H2 ARM64; or Android 15, Pixel 6, arm64-v8a
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest sequence that reproduces the problem. Use synthetic values, not real passwords.
+      placeholder: |
+        1. Open ...
+        2. Set ...
+        3. Select ...
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs, screenshots, or additional context
+      description: Optional. Paste sanitized logs as text or attach screenshots. Remove passwords, clipboard text, usernames, hostnames, and other personal or system-sensitive information first.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Pre-submission checks
+      options:
+        - label: I have not included real passwords, clipboard contents, or other secrets in this report.
+          required: true
+        - label: I have searched existing issues and this is not a duplicate.
+          required: true
+        - label: This is not a security vulnerability; security reports go through the private channel.
+          required: true

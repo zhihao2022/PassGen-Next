@@ -1,5 +1,7 @@
 # PassGen-Next v0.2.0 测试计划与结果记录（模板）
 
+> 历史记录：本文记录 v0.2.0 的测试过程，部分实现细节（例如测试 Runner）在定稿前已调整。当前 Android CI 状态与 v0.2.1 说明见 [CHANGELOG.md](../CHANGELOG.md) 和 GitHub Actions。
+
 > 状态：**已回填实测结果（2026-12-15，CI run 49481386718 / Windows CI 同轮全绿）**。本文中凡标「待填」
 > 的状态列均不得预填 PASS；v0.1.0 的既有结论只作回归基线引用（见
 > `docs/VERIFICATION-v0.1.0.md`、`docs/dynamic-test-report.md`），不冒充 v0.2.0 复跑结果。

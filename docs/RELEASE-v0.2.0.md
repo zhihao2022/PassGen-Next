@@ -1,5 +1,7 @@
 # PassGen-Next v0.2.0 发行说明底稿
 
+> 历史底稿：本文仅对应 v0.2.0；当前发行资产以 GitHub Releases 为准。
+
 > 状态：正式发行说明底稿（证书指纹已回填；体积与实测数字以 Release 附件为准，
 > Android ARM64 真机结论待发布后维护者补验）。正式 Release 页文案以 `.github/release-notes.md` 为准
 > （本文件为同内容底稿与校验细节备忘，两者资产清单保持一致）。

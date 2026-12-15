@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">PassGen-Next</title>
+  <rect width="128" height="128" rx="28" fill="#0F766E"/>
+  <g fill="#FFFFFF" transform="translate(3 10)">
+    <path fill-rule="evenodd" d="M42 54m-17 0a17 17 0 1 0 34 0a17 17 0 1 0-34 0M42 54m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0"/>
+    <path d="M55 49h42v10H55zM82 59h8v11h-8zM68 59h8v8h-8z"/>
+  </g>
+</svg>
