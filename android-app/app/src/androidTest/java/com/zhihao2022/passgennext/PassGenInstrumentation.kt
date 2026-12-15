@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -96,6 +97,8 @@ import kotlin.math.pow
 class PassGenInstrumentation : Instrumentation() {
 
     private companion object {
+        const val TAG = "PassGenTest"
+
         const val TARGET_PACKAGE = "com.zhihao2022.passgennext"
         const val MAIN_ACTIVITY_CLASS = "com.zhihao2022.passgennext.MainActivity"
         const val RESULT_CODE_OK = -1
@@ -146,6 +149,7 @@ class PassGenInstrumentation : Instrumentation() {
 
     override fun onStart() {
         super.onStart()
+        Log.i(TAG, "onStart entered")
         mainHandler = Handler(Looper.getMainLooper())
         // 入口心跳：先发一条状态，证明 onStart 已进入（便于 CI 定位挂起阶段）。
         try {
@@ -160,7 +164,9 @@ class PassGenInstrumentation : Instrumentation() {
         isQuick = mode == "quick"
         try {
             try {
+                Log.i(TAG, "launching MainActivity")
                 launchActivity()
+                Log.i(TAG, "MainActivity launched")
             } catch (t: Throwable) {
                 // Cold-start item will report the missing activity; do not
                 // abort the whole instrumentation here.
@@ -181,9 +187,11 @@ class PassGenInstrumentation : Instrumentation() {
             }
             for ((id, named) in items) {
                 val (name, block) = named
+                Log.i(TAG, "item $id $name starting")
                 val result = ItemResult(id, name)
                 results.add(result)
                 runItem(result, block)
+                Log.i(TAG, "item $id $name finished status=${result.status}")
             }
         } catch (t: Throwable) {
             // Last-resort guard: still report and finish, never hang am instrument.
@@ -349,15 +357,25 @@ class PassGenInstrumentation : Instrumentation() {
         return value as T
     }
 
-    /** waitForIdleSync is illegal on the main thread; guard it here. */
+    /**
+     * Bounded idle wait: post an empty task to the main handler and await it
+     * with a timeout. Deliberately avoids Instrumentation.waitForIdleSync(),
+     * which was observed to block indefinitely in CI (run 49458844879: zero
+     * instrumentation output for ~90 minutes). Posting to the main queue
+     * drains everything queued ahead of the empty task, which is the idle
+     * semantics the items actually need; a timeout is logged and ignored.
+     */
     private fun idleWait() {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            try {
-                waitForIdleSync()
-            } catch (_: Throwable) {
-                // Idle-sync failures (e.g. no window yet) must not abort
-                // orchestration; the following read/assert will judge.
+        if (Looper.myLooper() == Looper.getMainLooper()) return
+        val handler = mainHandler ?: return
+        val latch = CountDownLatch(1)
+        try {
+            if (!handler.post { latch.countDown() }) return
+            if (!latch.await(3, TimeUnit.SECONDS)) {
+                Log.w(TAG, "idleWait timed out after 3s (main queue not drained)")
             }
+        } catch (_: Throwable) {
+            // Idle failures must not abort orchestration; asserts will judge.
         }
     }
 
