@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- androidTest 专用清单补充：声明 instrumentation 运行所需的框架测试库，
+     使测试 APK 的 ClassLoaderContext 与框架一致（缺失时 API35 上出现
+     PCL shared-library size mismatch 警告且进程可能挂在绑定阶段）。
+     <instrumentation> 元素由 AGP 按 testInstrumentationRunner 自动生成，不在此重复声明。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-library android:name="android.test.base" android:required="false" />
+    <uses-library android:name="android.test.mock" android:required="false" />
+    <uses-library android:name="android.test.runner" android:required="false" />
+</manifest>
