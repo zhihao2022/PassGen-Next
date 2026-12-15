@@ -28,7 +28,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
-import java.nio.charset.StandardCharsets
 import java.util.Arrays
 import java.util.Locale
 
@@ -111,7 +110,11 @@ class MainActivity : Activity() {
         // 防截屏/录屏窥看密码显示区（系统截屏能力以系统设置为准）。
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         resolveThemeColors()
-        clipboardGuard = ClipboardGuard(this)
+        // 配置变更（旋转等）时保留同一个 ClipboardGuard 实例，使未到期的
+        // 剪贴板清除任务不因 Activity 重建丢失（R2-01）；其余情况新建。
+        clipboardGuard = (lastNonConfigurationInstance as? ClipboardGuard)
+            ?: ClipboardGuard(this)
+        clipboardGuard.rebindStatusCallback { message -> setStatus(message) }
         val content = buildContentView()
         setContentView(content)
         applyEdgeToEdgeInsets()
@@ -146,13 +149,21 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRetainNonConfigurationInstance(): Any? {
+        // 保留 ClipboardGuard 跨旋转等配置变更：其内部只持 applicationContext
+        // 与哈希/nonce（无明文），保留不会泄漏已销毁 Activity 的密码状态；
+        // 新实例的密码字段仍为空，须重新生成。
+        return if (::clipboardGuard.isInitialized) clipboardGuard else null
+    }
+
     override fun onDestroy() {
         wipePassword()
         if (::passwordView.isInitialized) {
             passwordView.setText("")
         }
-        // C 的 onDestroy() 仅取消未到期任务并丢弃待清除记录，不强行清剪贴板。
-        if (::clipboardGuard.isInitialized) {
+        // 真正销毁（isFinishing）时才销毁 Guard（取消未到期任务丢弃记录，
+        // 不强行清剪贴板）；配置变更销毁时保留实例，任务在新实例继续。
+        if (::clipboardGuard.isInitialized && isFinishing) {
             clipboardGuard.onDestroy()
         }
         super.onDestroy()
@@ -577,6 +588,9 @@ class MainActivity : Activity() {
         } catch (e: LinkageError) {
             // 原生库未加载等 LinkageError 同样按生成失败处理；不输出异常细节。
             null
+        } catch (e: OutOfMemoryError) {
+            // JNI 分配失败（若 pending 异常未被原生侧清除）同样按生成失败处理。
+            null
         }
         if (bytes == null || bytes.isEmpty()) {
             // 生成失败不保留旧密码，避免误认为本次生成结果。
@@ -586,8 +600,13 @@ class MainActivity : Activity() {
             setStatus("生成失败，请重试")
             return
         }
-        val chars = String(bytes, StandardCharsets.UTF_8).toCharArray()
-        Arrays.fill(bytes, 0.toByte())
+        // 密码为纯 ASCII 字节，直接逐字节转 CharArray，避免不可清零的中间
+        // String；字节数组在 finally 中必清零（R1-L1/R2-04）。
+        val chars: CharArray = try {
+            CharArray(bytes.size) { index -> bytes[index].toInt().toChar() }
+        } finally {
+            Arrays.fill(bytes, 0.toByte())
+        }
         wipePassword()
         passwordChars = chars
         // 每次生成后强制隐藏。

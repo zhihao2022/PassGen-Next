@@ -111,7 +111,7 @@ CI 测试入口见 `.github/workflows/android.yml`；正式签名产物以 tag �
 # 仓库根目录：预构建 arm64-v8a 的 .so 到 android-app/app/src/main/jniLibs/arm64-v8a/
 # 16KB 页对齐 RUSTFLAGS 与 CI 保持一致（PowerShell 写法示例）：
 $env:RUSTFLAGS = "-C link-arg=-Wl,-z,max-page-size=16384"
-cargo ndk -t arm64-v8a -o android-app/app/src/main/jniLibs build --release -p passgen-android
+cargo ndk -t arm64-v8a -o android-app/app/src/main/jniLibs build --profile android-release -p passgen-android
 
 # 然后在 android-app 目录打包：
 cd android-app

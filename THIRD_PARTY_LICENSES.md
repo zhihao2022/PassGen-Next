@@ -36,7 +36,6 @@
 | windows_i686_msvc 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows_x86_64_gnu 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows_x86_64_gnullvm 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
-| windows_x86_64_msvc 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | wit-bindgen 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wit-bindgen | (see crate LICENSE files) |
 
 说明：涉及 MIT/Apache-2.0 双授权的 crate，任一许可成立即可使用；本项目自身采用 MIT（见仓库根 `LICENSE`）。Kotlin/JDK/Gradle/Android SDK 等构建工具与平台库不属于本声明范围，其许可遵循各官方发行条款，APK 内仅包含上节列出的 Rust 静态链接组件与平台框架引用。

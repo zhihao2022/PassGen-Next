@@ -13,9 +13,12 @@ package com.zhihao2022.passgennext
  *    clearPrimaryClip()；不相等则绝不清除当前内容，因为当前内容可能已是用户或
  *    其它应用后来复制的新内容，避免误清他人内容。
  * 3. 每个任务另有随机 nonce，Handler 回调执行时先确认当前待清除任务的 nonce 仍是
- *    自己；复制新内容时会先取消旧任务的全部回调，所以旧定时器不可能在后来清除
- *    新复制的内容。nonce 与哈希都只存在于内存中的待清除任务，任务结束、被新任务
- *    取代或 onDestroy 时随任务对象一起丢弃；本类不写日志、不落盘、不联网。
+ *    自己；新内容写入成功后才取消旧任务的全部回调，所以旧定时器不可能在后来清除
+ *    新复制的内容，写入失败时旧任务也仍有效。nonce 与哈希都只存在于内存中的待清除
+ *    任务，任务结束、被新任务取代或真正的销毁（onDestroy）时随任务对象一起丢弃；
+ *    本类不写日志、不落盘、不联网。配置变更（旋转等）时调用方应通过
+ *    onRetainNonConfigurationInstance 保留本实例并跳过本次 onDestroy 转发，
+ *    使未到期清除任务不因重建丢失（见 rebindStatusCallback）。
  *
  * 检查与清除之间的竞态（与 SECURITY.md 的披露口径一致）：
  * - ClipboardManager 没有“比对成功才原子清除”的 API。读取文本、计算哈希、调用
@@ -30,9 +33,10 @@ package com.zhihao2022.passgennext
  *   在后台读取或清除剪贴板，不启动服务、不使用后台 Timer 线程操作 ClipboardManager。
  * - onPause() 只登记“不在前台”；若到期回调在此期间触发，则不读剪贴板、保留任务。
  *   onResume() 把应用重新登记为前台，并仅在任务已经到期时补做一次 attemptClear()。
- * - 若已在前台却仍读不到可确认的文本（例如系统返回空剪贴板、剪贴板中无文本项或
- *   读取抛异常），则无法确认归属：本类不盲目清除、不无限重试，直接丢弃任务并通过
- *   状态回调提示用户手动清除。
+ * - 若已在前台却仍读不到可确认的文本（例如焦点尚未就绪、系统返回空剪贴板、
+ *   剪贴板中无文本项或读取抛异常），则无法确认归属：本类不盲目清除；先以 1 秒
+ *   间隔有界重试至多 5 次（覆盖 onResume 后焦点/剪贴板尚未就绪的瞬间），仍读不到
+ *   才丢弃任务并通过状态回调提示用户手动清除。
  *
  * 敏感标记的保护范围：
  * - API 29 起，本类通过 ClipDescription.EXTRA_IS_SENSITIVE 声明内容敏感，目的是
@@ -133,17 +137,27 @@ class ClipboardGuard(context: Context) {
         val hashHex: String,
         val copiedAtElapsedMs: Long,
         timeoutSecsInitial: Long,
-        val onStatus: (String) -> Unit
+        onStatusInitial: (String) -> Unit
     ) {
         val token: Any = nonce
 
         var timeoutSecs: Long = timeoutSecsInitial
 
         var runnable: Runnable? = null
+
+        /** 配置变更后由新 Activity 实例重绑，避免状态回调落到已销毁实例。 */
+        var onStatus: (String) -> Unit = onStatusInitial
+
+        /** 前台读空时的有界重试计数（见 attemptClear）。 */
+        var foregroundReadRetries: Int = 0
     }
 
     private companion object {
         const val DEFAULT_TIMEOUT_SECS: Long = 30L
+
+        /** 前台读空重试次数上限与间隔（见 attemptClear）。 */
+        const val MAX_FOREGROUND_READ_RETRIES: Int = 5
+        const val FOREGROUND_READ_RETRY_DELAY_MS: Long = 1000L
     }
 
     // 只持有 applicationContext，避免意外延长 Activity 的生命周期。
@@ -182,9 +196,8 @@ class ClipboardGuard(context: Context) {
 
         val effectiveTimeoutSecs = timeoutSecs.coerceAtLeast(0L)
 
-        // 先取消旧任务：旧定时器绝不能在新内容写入后误清新内容。
-        // 若接下来写入失败，旧任务也已被取消，本次调用不会留下新任务。
-        pendingTask?.let { oldTask -> discardTask(oldTask) }
+        // 旧任务的取消推迟到新内容写入成功之后（见下）：写入失败时旧密码的
+        // 定时清除仍然有效；本方法在主线程同步执行，取消前旧回调不会插入执行。
 
         // 只短暂构造明文 String 以供 ClipboardManager 使用；计算哈希后立即清零
         // 其 UTF-8 字节数组。String 本身不存入任何字段，返回后只剩局部引用消亡。
@@ -221,10 +234,14 @@ class ClipboardGuard(context: Context) {
             manager.setPrimaryClip(clipData)
         } catch (e: Exception) {
             // SecurityException 及其它写入异常都走统一失败路径，不新建任务，
-            // 也不谎报已复制。
+            // 也不谎报已复制；旧任务保持不变，其定时清除仍对旧内容有效。
             onStatus("复制失败，请重试")
             return
         }
+
+        // 写入成功后才取消旧任务：在此之前旧定时器若到期也只会处理旧归属，
+        // 主线程同步执行保证其不会在本函数返回前插入清除新内容。
+        pendingTask?.let { oldTask -> discardTask(oldTask) }
 
         val nonce = UUID.randomUUID().toString()
         val copiedAt = SystemClock.elapsedRealtime()
@@ -234,7 +251,7 @@ class ClipboardGuard(context: Context) {
             hashHex = hashHex,
             copiedAtElapsedMs = copiedAt,
             timeoutSecsInitial = storedTimeoutSecs,
-            onStatus = onStatus
+            onStatusInitial = onStatus
         )
 
         pendingTask = task
@@ -335,6 +352,15 @@ class ClipboardGuard(context: Context) {
     }
 
     /**
+     * 配置变更（旋转等）保留本实例后，由新 Activity 实例重绑状态回调，
+     * 使后续清除结果回调落到新实例而非已销毁的旧实例。无待清除任务时无操作。
+     * 本方法必须在主线程调用。
+     */
+    fun rebindStatusCallback(onStatus: (String) -> Unit) {
+        pendingTask?.onStatus = onStatus
+    }
+
+    /**
      * 到期或恢复前台时的安全清除尝试。
      *
      * 只有前台可见时才允许读取并比对剪贴板；后台时直接保留任务等待 [onResume]。
@@ -354,7 +380,13 @@ class ClipboardGuard(context: Context) {
 
         val currentText: String? = readCurrentClipText()
         if (currentText == null) {
-            // 前台仍无可读文本：无法确认剪贴板归属，不得盲目清除，也不再重试。
+            // 前台仍无可读文本：可能是 onResume 后焦点尚未就绪的瞬间，有界重试
+            // 至多 5 次（每次间隔 1 秒）；用尽后无法确认归属，不得盲目清除。
+            if (task.foregroundReadRetries < MAX_FOREGROUND_READ_RETRIES) {
+                task.foregroundReadRetries++
+                scheduleTask(task, FOREGROUND_READ_RETRY_DELAY_MS)
+                return
+            }
             discardTask(task)
             task.onStatus("剪贴板内容无法确认，未自动清除，请手动清除")
             return

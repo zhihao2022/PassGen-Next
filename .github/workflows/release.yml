@@ -273,11 +273,8 @@ jobs:
       - name: Set up Android SDK (platform 35 / build-tools 35.0.0 / NDK r28)
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;28.2.13676358
+          # 单行空格分隔（v3 多行输入实测会被整块当单个包名；v4 同步采用此格式防回归）
+          packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358
 
       - name: Install rustup stable + aarch64-linux-android target
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -288,14 +285,14 @@ jobs:
       - name: Install cargo-ndk
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-ndk
+          tool: cargo-ndk@4.1.2
 
       # install-action 若无预编译版本会按其 fallback 构建；若仍不可用，
       # 这里以 cargo install 兜底（源码构建，耗时但可靠）。最终不可用则失败。
       - name: Ensure cargo-ndk is available
         run: |
           if ! cargo ndk --version >/dev/null 2>&1; then
-            cargo install cargo-ndk --locked
+            cargo install cargo-ndk --locked --version 4.1.2
           fi
           cargo ndk --version
 
@@ -327,7 +324,9 @@ jobs:
           fi
           export ANDROID_NDK_HOME="$ndk_dir"
           export ANDROID_NDK_ROOT="$ndk_dir"
-          cargo ndk -t "$ANDROID_ABI" -o "$ANDROID_JNILIBS_DIR" build --locked --profile android-release --manifest-path crates/passgen-android/Cargo.toml -p "$ANDROID_CRATE"
+          # 双 ABI 构建（与 android.yml 对齐）：splits 含 x86_64，避免空 split 不确定性；
+          # 正式上传只挑 arm64-v8a 包（下文校验步骤拒绝混入）。
+          cargo ndk -t arm64-v8a -t x86_64 -o "$ANDROID_JNILIBS_DIR" build --locked --profile android-release --manifest-path crates/passgen-android/Cargo.toml -p "$ANDROID_CRATE"
           test -f "$ANDROID_JNILIBS_DIR/$ANDROID_ABI/libpassgen_android.so"
 
       - name: Set up Gradle
@@ -408,6 +407,15 @@ jobs:
           "$bt/apksigner" verify --print-certs "$apk" > release-staging/apksigner-cert.txt 2>&1
           echo "--- apksigner certificates ---"
           cat release-staging/apksigner-cert.txt
+          # 证书指纹钉扎比对（公开值，非密钥）：与仓库外专用 Release 密钥库一致，
+          # 不符即拒绝发布（防错用密钥/证书漂移）。
+          expected_fp="1c3ae2dfe08184d19421b0f6fff5a121067dd81129cde1720b6af2153c58d5b2"
+          actual_fp="$(grep -i 'SHA-256 digest' release-staging/apksigner-cert.txt | head -n 1 | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ -z "$actual_fp" ] || [ "$actual_fp" != "$expected_fp" ]; then
+            echo "::error::APK 证书 SHA-256 指纹与项目固定 Release 密钥不一致，拒绝发布"
+            exit 1
+          fi
+          echo "OK: APK signing certificate matches pinned fingerprint."
           "$bt/aapt2" dump permissions "$apk" > release-staging/aapt2-permissions.txt 2>&1
           if grep -q '^uses-permission' release-staging/aapt2-permissions.txt; then
             echo "::error::APK 声明了权限（正式发布必须零权限）:"
@@ -430,18 +438,15 @@ jobs:
 
       # F 的校验脚本（已按单参数 <apk> 兼容接口实现，无 ABI 时默认 arm64-v8a，
       # 非零退出即失败）。脚本内以 PATH 查找 zipalign/aapt2/apksigner，故先把
-      # build-tools/35.0.0 加入 PATH。脚本不存在时跳过并警告（内联校验已是权威）。
-      - name: Run scripts/android-verify.sh if present
+      # build-tools/35.0.0 加入 PATH。脚本已入库，正式发布路径必跑（不跳过）。
+      - name: Run scripts/android-verify.sh
         run: |
-          if [ -f scripts/android-verify.sh ]; then
-            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-            if [ -n "$sdk_root" ] && [ -d "$sdk_root/build-tools/35.0.0" ]; then
-              export PATH="$sdk_root/build-tools/35.0.0:$PATH"
-            fi
-            bash scripts/android-verify.sh "release-staging/PassGen-Next-v${TAG_NAME#v}-android-arm64-v8a.apk"
-          else
-            echo "::warning::scripts/android-verify.sh 不存在；以本工作流内联校验为准"
+          test -f scripts/android-verify.sh
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "$sdk_root" ] && [ -d "$sdk_root/build-tools/35.0.0" ]; then
+            export PATH="$sdk_root/build-tools/35.0.0:$PATH"
           fi
+          bash scripts/android-verify.sh "release-staging/PassGen-Next-v${TAG_NAME#v}-android-arm64-v8a.apk"
 
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -505,7 +510,13 @@ jobs:
         run: rm -f release-assets/zipalign-check.txt release-assets/aapt2-permissions.txt
 
       - name: Generate Rust SBOM (CycloneDX JSON from Cargo.lock)
-        run: python3 scripts/release/generate-sbom.py Cargo.lock release-assets/sbom-rust.cdx.json
+        run: |
+          python3 scripts/release/generate-sbom.py Cargo.lock release-assets/sbom-rust.cdx.json
+          # SBOM 许可不得降级为 NOASSERTION 后静默发布：出现即失败
+          if grep -q 'NOASSERTION' release-assets/sbom-rust.cdx.json; then
+            echo "::error::SBOM 中存在未解析许可（NOASSERTION），拒绝发布"
+            exit 1
+          fi
 
       # 第三方许可证声明取仓库根已提交版本（由维护者在发版前确保其内容
       # 对应当次 tag 的依赖快照后提交；本工作流不重新生成该文件）。

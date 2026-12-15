@@ -206,13 +206,13 @@ if unzip -p "$APK" "$EXPECTED_SO" > "$SO_PATH" 2>/dev/null && [ -s "$SO_PATH" ];
         READELF_BIN="readelf"
     fi
 
-    MAX_ALIGN=""
+    MIN_ALIGN=""
     if [ -n "$READELF_BIN" ]; then
         # Program-header lines look like:
         #   LOAD 0x000000 0x0000000000000000 ... R E 0x10000
         # With -W the last field is Align (decimal or 0x-hex). Convert by
         # hand so plain awk (mawk) without strtonum() also works.
-        MAX_ALIGN="$("$READELF_BIN" -l -W "$SO_PATH" 2>/dev/null | awk '
+        MIN_ALIGN="$("$READELF_BIN" -l -W "$SO_PATH" 2>/dev/null | awk '
             function hexval(s,   v, i, c, d) {
                 v = 0
                 if (substr(s, 1, 2) == "0x" || substr(s, 1, 2) == "0X") s = substr(s, 3)
@@ -229,18 +229,18 @@ if unzip -p "$APK" "$EXPECTED_SO" > "$SO_PATH" 2>/dev/null && [ -s "$SO_PATH" ];
             $1 == "LOAD" {
                 a = $NF
                 v = (a ~ /^0[xX]/) ? hexval(a) : a + 0
-                if (v > max) max = v
+                if (seen == 0 || v < min) min = v
                 seen++
             }
-            END { if (seen > 0) print max + 0 }')"
-        if [ -n "$MAX_ALIGN" ]; then
-            note "ELF p_align via $READELF_BIN: max LOAD p_align = $MAX_ALIGN"
+            END { if (seen > 0) print min + 0 }')"
+        if [ -n "$MIN_ALIGN" ]; then
+            note "ELF p_align via $READELF_BIN: min LOAD p_align (all PT_LOAD) = $MIN_ALIGN"
         else
             fail "could not parse any PT_LOAD segment with $READELF_BIN -l -W"
         fi
     elif command -v python3 >/dev/null 2>&1; then
         note "no llvm-readelf/readelf found; falling back to embedded python3 ELF parser"
-        MAX_ALIGN="$(python3 - "$SO_PATH" <<'PYEOF'
+        MIN_ALIGN="$(python3 - "$SO_PATH" <<'PYEOF'
 import struct
 import sys
 
@@ -266,7 +266,7 @@ else:  # ELF32
     align_off_in_phdr = 28  # p_align is the last 4-byte field
 if e_phnum == 0xFFFF:
     sys.exit("extended program-header count (PN_XNUM) not supported by fallback parser")
-max_align = 0
+min_align = None
 seen = 0
 for i in range(e_phnum):
     off = e_phoff + i * e_phentsize + align_off_in_phdr
@@ -278,29 +278,29 @@ for i in range(e_phnum):
         p_type = struct.unpack_from(endian + "I", data, e_phoff + i * e_phentsize)[0]
     if p_type == 1:  # PT_LOAD
         seen += 1
-        if p_align > max_align:
-            max_align = p_align
+        if min_align is None or p_align < min_align:
+            min_align = p_align
 if seen == 0:
     sys.exit("no PT_LOAD program headers found")
-print(max_align)
+print(min_align)
 PYEOF
 )"
         PY_RC=$?
-        if [ "$PY_RC" -ne 0 ] || [ -z "$MAX_ALIGN" ]; then
+        if [ "$PY_RC" -ne 0 ] || [ -z "$MIN_ALIGN" ]; then
             fail "embedded python3 ELF parser failed (rc=$PY_RC)"
-            MAX_ALIGN=""
+            MIN_ALIGN=""
         else
-            note "ELF p_align via python3 fallback: max LOAD p_align = $MAX_ALIGN"
+            note "ELF p_align via python3 fallback: min LOAD p_align (all PT_LOAD) = $MIN_ALIGN"
         fi
     else
         fail "neither llvm-readelf/readelf nor python3 available; cannot verify ELF alignment"
     fi
 
-    if [ -n "$MAX_ALIGN" ]; then
-        if [ "$MAX_ALIGN" -ge 16384 ] 2>/dev/null; then
-            pass "ELF LOAD max p_align >= 16384 (16 KiB page support)"
+    if [ -n "$MIN_ALIGN" ]; then
+        if [ "$MIN_ALIGN" -ge 16384 ] 2>/dev/null; then
+            pass "ELF LOAD min p_align >= 16384 (all PT_LOAD, 16 KiB page support)"
         else
-            fail "ELF LOAD max p_align = $MAX_ALIGN (< 16384; 16 KiB page support missing)"
+            fail "ELF LOAD min p_align = $MIN_ALIGN (< 16384; 16 KiB page support missing)"
         fi
     fi
 else

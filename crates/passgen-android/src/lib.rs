@@ -73,14 +73,18 @@ pub struct JNIEnv {
 }
 
 /// The subset of the `JNINativeInterface` vtable this crate calls,
-/// laid out at their standard JNI indices (`NewByteArray` at index
-/// 176, `SetByteArrayRegion` at index 208). All other slots are
-/// padding pointer-sized placeholders that are never called.
+/// laid out at their standard JNI indices (`ExceptionClear` at index
+/// 16, `NewByteArray` at index 176, `SetByteArrayRegion` at index 208).
+/// All other slots are padding pointer-sized placeholders that are
+/// never called.
 #[repr(C)]
 #[allow(dead_code)]
 struct JNINativeInterface {
-    // Indices 0..=175 (includes `ThrowNew` at 14, unused here).
-    _padding_before_new_byte_array: [*const c_void; 176],
+    // Indices 0..=15 (includes `ThrowNew` at 13, unused here).
+    _padding_before_exception_clear: [*const c_void; 16],
+    exception_clear: Option<unsafe extern "C" fn(*mut JNIEnv)>,
+    // Indices 17..=175.
+    _padding_before_new_byte_array: [*const c_void; 159],
     new_byte_array: Option<unsafe extern "C" fn(*mut JNIEnv, jsize) -> jbyteArray>,
     // Indices 177..=207.
     _padding_before_set_byte_array_region: [*const c_void; 31],
@@ -88,8 +92,11 @@ struct JNINativeInterface {
         Option<unsafe extern "C" fn(*mut JNIEnv, jbyteArray, jsize, jsize, *const jbyte)>,
 }
 
-// Compile-time check that the layout above really puts the two used
-// slots at JNI indices 176 and 208 on this platform.
+// Compile-time checks that the layout above really puts the used
+// slots at JNI indices 16, 176 and 208 on this platform.
+const _: () = assert!(
+    std::mem::offset_of!(JNINativeInterface, exception_clear) == 16 * std::mem::size_of::<usize>()
+);
 const _: () = assert!(
     std::mem::offset_of!(JNINativeInterface, new_byte_array) == 176 * std::mem::size_of::<usize>()
 );
@@ -190,6 +197,27 @@ unsafe fn jni_new_byte_array(env: *mut JNIEnv, len: jsize) -> jbyteArray {
     }
 }
 
+/// Call the JNI `ExceptionClear` function through the vtable to drop
+/// any pending Java exception (e.g. the `OutOfMemoryError` left behind
+/// by a failed `NewByteArray`), so returning null/`NaN` from this
+/// crate really means "no exception is thrown", per the documented
+/// failure-signalling contract.
+unsafe fn jni_exception_clear(env: *mut JNIEnv) {
+    if env.is_null() {
+        return;
+    }
+    // SAFETY: `env` non-null and valid per the caller contract of jni_new_byte_array.
+    let vtable = unsafe { (*env).functions };
+    if vtable.is_null() {
+        return;
+    }
+    // SAFETY: same premises as jni_new_byte_array.
+    if let Some(func) = unsafe { (*vtable).exception_clear } {
+        // SAFETY: same premises as jni_new_byte_array.
+        unsafe { func(env) };
+    }
+}
+
 /// Call the JNI `SetByteArrayRegion` function through the vtable.
 ///
 /// # Safety
@@ -281,6 +309,10 @@ fn generate_inner(
         zeroize_bytes(&mut bytes);
         drop(bytes);
         drop(password);
+        // NewByteArray 失败会留下 pending 的 OutOfMemoryError；返回 null
+        // 前必须清除它，否则 null 的失败信号会被 Java 异常覆盖（R1-M1）。
+        // SAFETY: env 已校验非空有效（见上方调用前提）。
+        unsafe { jni_exception_clear(env) };
         return ptr::null_mut();
     }
     // SAFETY: `array` came from `NewByteArray` just above for this
@@ -294,6 +326,9 @@ fn generate_inner(
     if ok {
         array
     } else {
+        // SetByteArrayRegion 若抛异常会留下 pending 状态；同样先清除再回 null。
+        // SAFETY: env 已校验非空有效（见上方调用前提）。
+        unsafe { jni_exception_clear(env) };
         ptr::null_mut()
     }
 }
@@ -329,11 +364,10 @@ fn entropy_inner(
 //
 // Both bodies are wrapped in `catch_unwind` so no panic can cross
 // the FFI boundary in an unwind build: a panic degrades to the
-// agreed null/`NaN` failure signal. (Note: the inherited workspace
-// release profile sets `panic = "abort"`, under which a panic aborts
-// instead of unwinding; the `catch_unwind` wrapper is kept exactly
-// as specified regardless, and is effective in unwind builds such as
-// `cargo check`/`cargo test` on the host.)
+// agreed null/`NaN` failure signal. Shipping Android builds use the
+// workspace `android-release` profile (panic = "unwind", see the root
+// Cargo.toml), under which this wrapper is effective; the `release`
+// profile's panic=abort is reserved for the Windows executables.
 // ---------------------------------------------------------------------------
 
 /// JNI symbol: `Java_com_zhihao2022_passgennext_PassGenNative_generate`
