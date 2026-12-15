@@ -216,7 +216,7 @@ class PassGenInstrumentation : Instrumentation() {
             // 不用无超时的 startActivitySync（run 49458844879 实测其可无限挂起且
             // 零输出）：异步 startActivity + 监视器限时等待，超时按启动失败记录，
             // 后续逐项 FAIL 而非整场挂死。
-            startActivity(intent)
+            targetContext.startActivity(intent)
             val started = monitor.waitForActivityWithTimeout(MONITOR_TIMEOUT_MS) as? Activity
                 ?: throw AssertionError("MainActivity not started within ${MONITOR_TIMEOUT_MS}ms")
             currentActivity = started
