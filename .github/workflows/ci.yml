@@ -16,10 +16,10 @@ jobs:
     # aarch64-pc-windows-msvc target, 与其它 job 保持一致。
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install rustup stable + aarch64 target + rustfmt
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-pc-windows-msvc
           components: rustfmt
@@ -27,92 +27,122 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 原生 ARM64: runner 本机工具链即 aarch64-pc-windows-msvc,
-          # cargo test --workspace 生成并直接运行 ARM64 测试二进制。
-          - os: windows-11-arm
-          # 兼容/回退腿: windows-latest (x64) 上按本机目标构建并测试,
-          # 同时保证 windows-11-arm runner 不可用时 CI 仍有覆盖。
-          - os: windows-latest
+  test-arm64:
+    name: test-arm64 (aarch64-pc-windows-msvc)
+    runs-on: windows-11-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install rustup stable + aarch64 target + clippy
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-pc-windows-msvc
           components: clippy
 
+      # 原生 ARM64 runner: 显式 --target aarch64-pc-windows-msvc (与本机
+      # 工具链三元组一致), 测试二进制直接在本机运行。
       - name: cargo test
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --target aarch64-pc-windows-msvc
 
       - name: cargo clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --target aarch64-pc-windows-msvc -- -D warnings
 
       # cargo audit / cargo deny 的结果与宿主架构无关, 只在 ARM 腿执行一次,
-      # 避免两条矩阵腿重复安装与重复检查。以下步骤都不配置容错继续:
+      # 避免 x64 腿重复安装与重复检查。以下步骤都不配置容错继续:
       # 审计或许可检查失败时应让该 job 明确失败。
       # 注: ARM runner 上若无预编译工具二进制, taiki-e/install-action
       # 会按其默认 fallback (cargo-binstall, 再退 cargo install) 源构建。
       - name: Install cargo-audit
-        if: matrix.os == 'windows-11-arm'
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit
 
       - name: cargo audit
-        if: matrix.os == 'windows-11-arm'
         run: cargo audit
 
       - name: Install cargo-deny
-        if: matrix.os == 'windows-11-arm'
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny
 
       - name: cargo deny check
-        if: matrix.os == 'windows-11-arm'
         run: cargo deny check
 
-  build-release:
-    name: build-release (aarch64-pc-windows-msvc)
-    needs: [fmt, test]
-    # 用原生 ARM64 runner 构建, 避免在 x64 runner 上交叉编译
-    # aarch64-pc-windows-msvc 时缺少对应 MSVC 工具链的问题。
-    runs-on: windows-11-arm
+  test-x64:
+    name: test-x64 (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install rustup stable + aarch64 target
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install rustup stable + x86_64 target + clippy
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          targets: aarch64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: cargo test
+        run: cargo test --locked --workspace --target x86_64-pc-windows-msvc
+
+      - name: cargo clippy
+        run: cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+      # audit/deny 不在此腿重复: 其结果与架构无关, 已由 test-arm64 覆盖一次。
+
+  build-release:
+    name: build-release (${{ matrix.arch_label }})
+    needs: [fmt, test-arm64, test-x64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 原生 ARM64 runner 构建 aarch64 产物 (不交叉编译)。
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            arch_label: arm64
+            expect_machine: '0xAA64'
+          # x64 runner 构建 x86_64 产物 (不交叉编译)。
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            arch_label: x64
+            expect_machine: '0x8664'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install rustup stable + ${{ matrix.target }} target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Build release
-        run: cargo build --locked --release --target aarch64-pc-windows-msvc -p passgen-windows
+        run: cargo build --locked --release --target ${{ matrix.target }} -p passgen-windows
+
+      # 动态 GUI 测试直接跑本次 release 构建出的 exe (与交付物一致,
+      # 免去先 debug 构建再 release 构建的时间)。脚本纯标准库 ctypes,
+      # 依赖 runner 预装的 python。它对窗口找不到与应用崩溃明确区分:
+      # 进程仍活着但无窗口多半是 runner 会话隔离, 进程早退才是崩溃。
+      # 该步不设 continue-on-error: GUI 会话不可用时必须让 CI 可见失败,
+      # 而不是静默跳过; 脚本内部所有等待都有上限, 不会无限挂起。
+      - name: Dynamic GUI test (release exe)
+        run: python scripts/windows_gui_test.py --exe target/${{ matrix.target }}/release/PassGen-Next.exe
 
       - name: Verify artifact exists
         shell: pwsh
         run: |
-          $exe = 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe'
+          $exe = 'target\${{ matrix.target }}\release\PassGen-Next.exe'
           if (-not (Test-Path -LiteralPath $exe)) {
             throw "构建产物不存在: $exe"
           }
           Write-Host "Found: $exe ($((Get-Item -LiteralPath $exe).Length) bytes)"
 
       # 可移植的 PE 校验: DOS 头 0x3c 处的 e_lfanew 指向 PE 签名,
-      # 紧随其后的 COFF 头首个字段即 Machine, ARM64 应为 0xAA64。
-      # 不依赖 dumpbin / Visual Studio 是否可用。
-      - name: Verify PE Machine is ARM64 (0xAA64)
+      # 紧随其后的 COFF 头首个字段即 Machine (aarch64 -> 0xAA64,
+      # x86_64 -> 0x8664)。不依赖 dumpbin / Visual Studio 是否可用。
+      - name: Verify PE Machine (${{ matrix.arch_label }} ${{ matrix.expect_machine }})
         shell: pwsh
         run: |
-          $exe = 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe'
+          $exe = 'target\${{ matrix.target }}\release\PassGen-Next.exe'
+          $expected = '${{ matrix.expect_machine }}'
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
           if ($bytes.Length -lt 64) {
             throw 'exe 过小, 不是有效 PE 文件'
@@ -126,24 +156,28 @@ jobs:
             throw ('PE 签名不匹配, 不是有效 PE 文件: 0x{0:X8}' -f $signature)
           }
           $machine = [BitConverter]::ToUInt16($bytes, [int]$peOffset + 4)
-          if ($machine -ne 0xAA64) {
-            throw ('PE Machine = 0x{0:X4}, 期望 0xAA64 (ARM64)' -f $machine)
+          $machineHex = '0x{0:X4}' -f $machine
+          if ($machineHex -ne $expected) {
+            throw ('PE Machine = {0}, 期望 {1} ({2})' -f $machineHex, $expected, '${{ matrix.arch_label }}')
           }
-          Write-Host 'PE Machine OK: 0xAA64 (ARM64)'
+          Write-Host "PE Machine OK: $machineHex (${{ matrix.arch_label }})"
 
+      # CI 内部产物名: PassGen-Next-windows-<arch_label>.exe
+      # (最终 Release 命名由 release.yml 统一, 与此处无关。)
       - name: Stage exe and SHA256SUMS
         shell: pwsh
         run: |
+          $artifactExe = 'PassGen-Next-windows-${{ matrix.arch_label }}.exe'
           New-Item -ItemType Directory -Force -Path 'dist-artifact' | Out-Null
-          Copy-Item -LiteralPath 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe' -Destination 'dist-artifact\PassGen-Next.exe' -Force
-          $hash = (Get-FileHash -LiteralPath 'dist-artifact\PassGen-Next.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Copy-Item -LiteralPath 'target\${{ matrix.target }}\release\PassGen-Next.exe' -Destination "dist-artifact\$artifactExe" -Force
+          $hash = (Get-FileHash -LiteralPath "dist-artifact\$artifactExe" -Algorithm SHA256).Hash.ToLowerInvariant()
           # 标准 sha256sum 格式: "<hash><两个空格><filename>"
-          "$hash  PassGen-Next.exe" | Set-Content -Encoding ascii -Path 'dist-artifact\SHA256SUMS'
+          "$hash  $artifactExe" | Set-Content -Encoding ascii -Path 'dist-artifact\SHA256SUMS'
           Get-Content -Path 'dist-artifact\SHA256SUMS'
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: PassGen-Next-aarch64-pc-windows-msvc
+          name: PassGen-Next-windows-${{ matrix.arch_label }}
           path: dist-artifact/
           if-no-files-found: error

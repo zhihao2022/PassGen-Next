@@ -1,12 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["crates/passgen-core", "crates/passgen-windows"]
+members = [
+    "crates/passgen-core",
+    "crates/passgen-windows",
+    "crates/passgen-android",
+]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Lightweight offline strong password generator for Windows ARM64"
+description = "Lightweight offline strong password generator for Windows and Android"
 
 [profile.release]
 opt-level = "z"
@@ -16,3 +20,12 @@ panic = "abort"
 strip = true
 debug = false
 incremental = false
+
+# Android cdylib: JNI entry points rely on catch_unwind to keep Rust panics
+# from crossing the FFI boundary, which requires unwind (not abort).
+# Cargo forbids `panic` in per-package profile overrides, so Android builds
+# use this dedicated profile (`cargo build --profile android-release`);
+# Windows builds keep using `release` (panic=abort) unchanged.
+[profile.android-release]
+inherits = "release"
+panic = "unwind"

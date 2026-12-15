@@ -1,0 +1,13 @@
+[package]
+name = "passgen-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Android JNI bridge for PassGen-Next (hand-written minimal JNI FFI, no jni crate)"
+
+[lib]
+name = "passgen_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+passgen-core = { path = "../passgen-core" }

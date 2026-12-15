@@ -1,0 +1,544 @@
+# PassGen-Next 正式发布工作流（tag 触发）
+#
+# 触发方式：推送形如 vX.Y.Z 的 tag（例如 v0.2.0）后运行。本工作流只在
+# tag 推送时运行，不响应普通 push / PR；四个构建 job 全部成功后，publish
+# job 才创建 GitHub Release。任一构建 job 失败时 publish 因 needs 不运行，
+# 不完整发布被禁止。
+#
+# 密钥纪律（重要）：
+# - Android 发布签名密钥只经 secrets 以 env 形式注入 android-arm64 job 的
+#   少数步骤（secrets 存在性检查、keystore 解码、Gradle 构建）。任何步骤都
+#   不得 echo 密钥值，不得把 keystore 或任何密钥写入 artifact；解码出的
+#   keystore 只落在 $RUNNER_TEMP 下，job 结束时 runner 销毁（并有显式清理步骤）。
+# - publish job 不接触任何签名密钥（只用默认 GITHUB_TOKEN 建 Release）。
+#
+# 第三方 action 钉扎（pin）维护说明：
+# - 所有第三方 action 都用完整 40 位 commit SHA 钉扎，行尾注释写明其对应
+#   tag（如 `# v4.4.0`）供人类核对；SHA 均以 `gh api repos/<owner>/<repo>/commits/<tag>`
+#   实查所得（该端点对 annotated tag 返回 peeled commit SHA），设计时逐个核对。
+# - Dependabot（.github/dependabot.yml，已含 github-actions 生态）会定期
+#   提出 pin 更新 PR；更新时必须重新实查 tag 对应的 SHA 并同步行尾注释，
+#   不得只改注释或只改 SHA。
+# - dtolnay/rust-toolchain 例外：其以分支名引用（@stable）。钉到当时的
+#   heads/stable commit SHA 后，action 代码不再自动跟随 stable 分支，
+#   但 `toolchain: stable` 输入仍会让 rustup 安装“当次运行时的当前 stable
+#   Rust 工具链”。维护方式：定期以 `gh api repos/dtolnay/rust-toolchain/git/ref/heads/stable`
+#   查最新 SHA 并更新下方的 pin 与注释。
+#
+# 与其它工作流/脚本的合同（集成时如有变更必须同步本文件）：
+# - D（android.yml / android-app/app/build.gradle.kts）：Gradle 签名仅在
+#   环境变量 ANDROID_KEYSTORE_BASE64 非空时启用 release signing；keystore 路径
+#   优先取 ANDROID_KEYSTORE_PATH，否则为 $RUNNER_TEMP/passgen-release.keystore；
+#   别名/密码 env 为 ANDROID_KEY_ALIAS / ANDROID_KEYSTORE_PASSWORD /
+#   ANDROID_KEY_PASSWORD。splits 产出 app-arm64-v8a-release.apk 与
+#   app-x86_64-release.apk，本工作流只取 arm64-v8a 且拒绝 -unsigned 后缀。
+#   cargo-ndk 的 .so 预置到 android-app/app/src/main/jniLibs/<abi>/。
+#   本工作流采用 NDK 28.2.13676358（r28 系列最新补丁，查 Android SDK
+#   repository2-1.xml 确认）与 16KB 对齐 RUSTFLAGS（见 android-arm64 job）；
+#   设计时已与 android.yml 的锁定值逐项核对一致，变更须两边同步。
+# - E（scripts/verify-pe.ps1）：已参数化 -ExpectMachine（0xAA64 / 0x8664），
+#   Windows job 直接复用该脚本做 PE Machine 校验。
+# - F（scripts/android-verify.sh）：本工作流先做内联权威校验
+#   （zipalign / apksigner / aapt2 / .so 清单），再以单参数位置参数
+#   `bash scripts/android-verify.sh <apk>` 调用（F 脚本已按此兼容接口实现：
+#   无显式 ABI 时默认 arm64-v8a；脚本要求 zipalign/aapt2/apksigner 在 PATH
+#   上，故调用前把 build-tools 目录加入 PATH）。脚本不存在时只依赖内联校验。
+#
+# 正式资产（三件套，命名中的版本号取自 tag）：
+#   PassGen-Next-vX.Y.Z-windows-arm64.exe
+#   PassGen-Next-vX.Y.Z-windows-x64.exe
+#   PassGen-Next-vX.Y.Z-android-arm64-v8a.apk
+# 外加 SHA256SUMS.txt、sbom-rust.cdx.json、sbom-android-dependencies.txt、
+# THIRD_PARTY_LICENSES.md 与 apksigner-cert.txt。
+
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# 顶层最小权限：只读。各 job 按需最小覆盖（仅 publish 需要写）。
+permissions:
+  contents: read
+
+jobs:
+  verify-version:
+    name: verify-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches Cargo.toml and Android versionName
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              sys.exit(f"tag 格式错误（须形如 vX.Y.Z）: {tag}")
+          want_version = tag[1:]
+
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_version = cargo["workspace"]["package"]["version"]
+          if cargo_version != want_version:
+              sys.exit(
+                  f"版本不一致: Cargo.toml workspace.package.version={cargo_version}, "
+                  f"tag 期望 {want_version}"
+              )
+
+          gradle_path = Path("android-app/app/build.gradle.kts")
+          if not gradle_path.is_file():
+              sys.exit(f"找不到 {gradle_path}，无法校验 Android 版本")
+          gradle = gradle_path.read_text(encoding="utf-8")
+
+          # versionName 必须是字面量字符串（与 D 的 build.gradle.kts 合同一致），
+          # 否则解析失败并终止发布（fail-closed）。
+          match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+          if not match:
+              sys.exit('build.gradle.kts 中未找到 versionName = "..." 字面量')
+          if match.group(1) != want_version:
+              sys.exit(
+                  f"版本不一致: Android versionName={match.group(1)}, "
+                  f"tag 期望 {want_version}"
+              )
+
+          # versionCode 单调递增无法只凭当前 tag 跨版本校验（需要历史 tag 参照），
+          # 这里只检查字面量存在且 >= 2；正式发版前由维护者保证每次递增。
+          code_match = re.search(r"versionCode\s*=\s*(\d+)", gradle)
+          if not code_match:
+              sys.exit("build.gradle.kts 中未找到 versionCode = <字面量整数>")
+          if int(code_match.group(1)) < 2:
+              sys.exit(f"Android versionCode={code_match.group(1)} 小于 2，拒绝发布")
+
+          print(f"OK: tag={tag} Cargo.toml={cargo_version} "
+                f"versionName={match.group(1)} versionCode={code_match.group(1)}")
+          PY
+
+  windows-arm64:
+    name: windows-arm64
+    needs: [verify-version]
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # rust-toolchain 以 stable 分支 commit SHA 钉扎；toolchain 输入仍取
+      # 当次运行的当前 stable（见文件头维护说明）。
+      - name: Install rustup stable + aarch64 target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-pc-windows-msvc
+
+      - name: Build release (aarch64-pc-windows-msvc)
+        run: cargo build --locked --release --target aarch64-pc-windows-msvc -p passgen-windows
+
+      # 复用 scripts/verify-pe.ps1 -ExpectMachine（E 已参数化）：期望
+      # ARM64 Machine 0xAA64，不匹配时脚本抛错终止步骤。
+      - name: Verify PE Machine is ARM64 (0xAA64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe'
+          $info = & .\scripts\verify-pe.ps1 -Path $exe -ExpectMachine 0xAA64
+          Write-Host ("PE Machine OK: {0} ({1})" -f $info.MachineHex, $info.MachineName)
+
+      - name: Stage renamed exe
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG_NAME -replace '^v', ''
+          New-Item -ItemType Directory -Force -Path 'release-staging' | Out-Null
+          $dest = "release-staging\PassGen-Next-v$version-windows-arm64.exe"
+          Copy-Item -LiteralPath 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe' -Destination $dest -Force
+          Get-ChildItem -Path 'release-staging' | Format-Table Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-arm64
+          path: release-staging/
+          if-no-files-found: error
+
+  windows-x64:
+    name: windows-x64
+    needs: [verify-version]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install rustup stable + x86_64 target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release (x86_64-pc-windows-msvc)
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p passgen-windows
+
+      # 复用 scripts/verify-pe.ps1 -ExpectMachine（E 已参数化）：期望
+      # x64 Machine 0x8664，不匹配时脚本抛错终止步骤。
+      - name: Verify PE Machine is x64 (0x8664)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'target\x86_64-pc-windows-msvc\release\PassGen-Next.exe'
+          $info = & .\scripts\verify-pe.ps1 -Path $exe -ExpectMachine 0x8664
+          Write-Host ("PE Machine OK: {0} ({1})" -f $info.MachineHex, $info.MachineName)
+
+      - name: Stage renamed exe
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG_NAME -replace '^v', ''
+          New-Item -ItemType Directory -Force -Path 'release-staging' | Out-Null
+          $dest = "release-staging\PassGen-Next-v$version-windows-x64.exe"
+          Copy-Item -LiteralPath 'target\x86_64-pc-windows-msvc\release\PassGen-Next.exe' -Destination $dest -Force
+          Get-ChildItem -Path 'release-staging' | Format-Table Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64
+          path: release-staging/
+          if-no-files-found: error
+
+  android-arm64:
+    name: android-arm64
+    needs: [verify-version]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG_NAME: ${{ github.ref_name }}
+      # 与 D（android.yml / app/build.gradle.kts）的合同常量，集中写在此处
+      # 便于集成时单点对齐：
+      ANDROID_CRATE: passgen-android
+      ANDROID_ABI: arm64-v8a
+      ANDROID_JNILIBS_DIR: android-app/app/src/main/jniLibs
+      # 16KB 页对齐：与 D 的 android.yml 逐字一致的 RUSTFLAGS（本站设计时
+      # 已核对 android.yml 的 env 定义），让 .so 的加载段按 16KB 对齐，
+      # 配合 build.gradle.kts 的 useLegacyPackaging = false。
+      RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+    steps:
+      # 第一步：签名 secrets 存在性检查。任一缺失立即失败（fail-closed）；
+      # 只打印缺失的 secret 名称，绝不打印任何值。本检查在 checkout 之前执行。
+      - name: Require release signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEY_ALIAS ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::缺少必需的签名 secret（仅列名称）: ${missing[*]}"
+            exit 1
+          fi
+          echo "All release signing secrets are present (values not shown)."
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # NDK 补丁号 28.2.13676358 = r28 系列最新补丁（设计时查 Android SDK
+      # repository2-1.xml 的 ndk;28.x 列表确认），且与 D 的 android.yml
+      # 锁定的 ANDROID_NDK_VERSION 逐字一致（设计时已核对）。
+      - name: Set up Android SDK (platform 35 / build-tools 35.0.0 / NDK r28)
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;28.2.13676358
+
+      - name: Install rustup stable + aarch64-linux-android target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-ndk
+
+      # install-action 若无预编译版本会按其 fallback 构建；若仍不可用，
+      # 这里以 cargo install 兜底（源码构建，耗时但可靠）。最终不可用则失败。
+      - name: Ensure cargo-ndk is available
+        run: |
+          if ! cargo ndk --version >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          cargo ndk --version
+
+      # 解码 keystore（仅此步骤持有 ANDROID_KEYSTORE_BASE64）。路径与 D 的
+      # build.gradle.kts 默认值对齐：$RUNNER_TEMP/passgen-release.keystore。
+      # 不回显内容、不写 artifact；job 结束时另有显式清理步骤，runner 亦销毁。
+      - name: Decode release keystore to RUNNER_TEMP
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/passgen-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$dest"
+          chmod 600 "$dest"
+          test -s "$dest"
+
+      - name: Build Android arm64 .so with cargo-ndk (16KB aligned)
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo "::error::ANDROID_HOME/ANDROID_SDK_ROOT 未由 setup-android 设置"
+            exit 1
+          fi
+          ndk_dir="$sdk_root/ndk/28.2.13676358"
+          if [ ! -d "$ndk_dir" ]; then
+            echo "::error::未找到 NDK 28.2.13676358: $ndk_dir"
+            exit 1
+          fi
+          export ANDROID_NDK_HOME="$ndk_dir"
+          export ANDROID_NDK_ROOT="$ndk_dir"
+          cargo ndk -t "$ANDROID_ABI" -o "$ANDROID_JNILIBS_DIR" build --locked --profile android-release --manifest-path crates/passgen-android/Cargo.toml -p "$ANDROID_CRATE"
+          test -f "$ANDROID_JNILIBS_DIR/$ANDROID_ABI/libpassgen_android.so"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # basic 开源缓存替代默认 enhanced 商业缓存；不在发布工作流向
+          # Dependency Submission 上报（SBOM 由本工作流显式生成），保持最小权限。
+          cache-provider: basic
+          dependency-graph: disabled
+
+      # 签名配置从 env 读取（D 的 build.gradle.kts 合同）：ANDROID_KEYSTORE_BASE64
+      # 非空才启用 release signing；路径经 ANDROID_KEYSTORE_PATH 指向解码后的
+      # keystore。secrets 只注入本步骤的 env，不回显、不写 artifact。
+      - name: Build signed release APK (Gradle assembleRelease)
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/passgen-release.keystore"
+          ./gradlew :app:assembleRelease --no-daemon
+
+      # Android 依赖清单（SBOM 的 Android 部分），随 artifact 交 publish job 装入 Release。
+      - name: Collect Android dependencies for SBOM
+        working-directory: android-app
+        run: |
+          mkdir -p ../release-staging
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon > ../release-staging/sbom-android-dependencies.txt
+
+      # splits 下 assembleRelease 会同时产出 arm64-v8a 与 x86_64 包：必须恰好
+      # 挑中唯一的 arm64-v8a APK 才算成功，挑错（0 个或多个）立即失败。
+      # x86_64 测试 APK 不得进入 Release 资产。
+      - name: Select the single arm64-v8a APK and stage it renamed
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          mkdir -p release-staging
+          mapfile -t candidates < <(find android-app/app/build/outputs/apk/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' | sort)
+          echo "arm64-v8a APK candidates (${#candidates[@]}):"
+          printf '  %s\n' "${candidates[@]}"
+          if [ "${#candidates[@]}" -ne 1 ]; then
+            echo "::error::期望恰好 1 个 arm64-v8a APK，实际 ${#candidates[@]} 个，拒绝发布"
+            exit 1
+          fi
+          apk="${candidates[0]}"
+          case "$apk" in
+            *-unsigned.apk)
+              echo "::error::选中的 APK 是未签名包（-unsigned），发布签名未生效，拒绝发布"
+              exit 1
+              ;;
+          esac
+          cp "$apk" "release-staging/PassGen-Next-v${version}-android-arm64-v8a.apk"
+          ls -l release-staging
+
+      # 内联权威校验（fail-closed，任一失败终止 job）：
+      # zipalign 16KB 页对齐；apksigner 签名与证书指纹（写入 artifact）；
+      # aapt2 权限必须为空；APK 内 .so 恰为唯一的 arm64-v8a libpassgen_android.so。
+      - name: Verify APK (zipalign / apksigner / permissions / .so contents)
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          apk="release-staging/PassGen-Next-v${version}-android-arm64-v8a.apk"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo "::error::ANDROID_HOME/ANDROID_SDK_ROOT 未设置"
+            exit 1
+          fi
+          bt="$sdk_root/build-tools/35.0.0"
+          for tool in zipalign apksigner aapt2; do
+            if [ ! -x "$bt/$tool" ]; then
+              echo "::error::缺少构建工具: $bt/$tool"
+              exit 1
+            fi
+          done
+          "$bt/zipalign" -c -P 16 -v 4 "$apk" > release-staging/zipalign-check.txt 2>&1
+          "$bt/apksigner" verify --print-certs "$apk" > release-staging/apksigner-cert.txt 2>&1
+          echo "--- apksigner certificates ---"
+          cat release-staging/apksigner-cert.txt
+          "$bt/aapt2" dump permissions "$apk" > release-staging/aapt2-permissions.txt 2>&1
+          if grep -q '^uses-permission' release-staging/aapt2-permissions.txt; then
+            echo "::error::APK 声明了权限（正式发布必须零权限）:"
+            cat release-staging/aapt2-permissions.txt
+            exit 1
+          fi
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as zf:
+              libs = sorted(n for n in zf.namelist() if n.startswith("lib/"))
+          expected = ["lib/arm64-v8a/libpassgen_android.so"]
+          if libs != expected:
+              sys.exit(f"APK .so 清单不符合要求: {libs}（期望恰好 {expected}）")
+          print(f"OK: APK 内 .so 恰为 {expected}")
+          PY
+          echo "APK verification passed."
+
+      # F 的校验脚本（已按单参数 <apk> 兼容接口实现，无 ABI 时默认 arm64-v8a，
+      # 非零退出即失败）。脚本内以 PATH 查找 zipalign/aapt2/apksigner，故先把
+      # build-tools/35.0.0 加入 PATH。脚本不存在时跳过并警告（内联校验已是权威）。
+      - name: Run scripts/android-verify.sh if present
+        run: |
+          if [ -f scripts/android-verify.sh ]; then
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            if [ -n "$sdk_root" ] && [ -d "$sdk_root/build-tools/35.0.0" ]; then
+              export PATH="$sdk_root/build-tools/35.0.0:$PATH"
+            fi
+            bash scripts/android-verify.sh "release-staging/PassGen-Next-v${TAG_NAME#v}-android-arm64-v8a.apk"
+          else
+            echo "::warning::scripts/android-verify.sh 不存在；以本工作流内联校验为准"
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-arm64
+          path: release-staging/
+          if-no-files-found: error
+
+      # keystore 已落盘 $RUNNER_TEMP（job 结束 runner 销毁）；此处显式删除收尾，
+      # 即使前面步骤失败也执行。不打印任何内容。
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/passgen-release.keystore"
+
+  publish:
+    name: publish
+    needs: [windows-arm64, windows-x64, android-arm64]
+    runs-on: ubuntu-latest
+    # 仅此 job 需要写仓库内容（创建 Release）；其余权限按 GitHub 语义为无。
+    # 本 job 不注入任何签名密钥。
+    permissions:
+      contents: write
+    env:
+      TAG_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # 仅为填充本地 registry 缓存供 SBOM 脚本离线读取各 crate 的许可元数据；
+      # SBOM 脚本本身不访问网络。本步骤不接触任何 secret。
+      - name: Install rustup stable (for SBOM license metadata cache)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Fetch locked crates into local registry cache
+        run: cargo fetch --locked
+
+      - name: Download windows-arm64 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-arm64
+          path: release-assets
+
+      - name: Download windows-x64 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64
+          path: release-assets
+
+      # android artifact 含正式 APK 及 apksigner-cert.txt、
+      # sbom-android-dependencies.txt、zipalign/aapt2 校验文本，一并装入。
+      - name: Download android-arm64 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-arm64
+          path: release-assets
+
+      # zipalign/aapt2 校验文本只留作 CI artifact 诊断证据，不进入正式 Release 资产
+      #（正式资产以 docs/RELEASE-v0.2.0.md 资产表为准，共 8 件）。
+      - name: Drop CI-only verification texts from release assets
+        run: rm -f release-assets/zipalign-check.txt release-assets/aapt2-permissions.txt
+
+      - name: Generate Rust SBOM (CycloneDX JSON from Cargo.lock)
+        run: python3 scripts/release/generate-sbom.py Cargo.lock release-assets/sbom-rust.cdx.json
+
+      # 第三方许可证声明取仓库根已提交版本（由维护者在发版前确保其内容
+      # 对应当次 tag 的依赖快照后提交；本工作流不重新生成该文件）。
+      - name: Include committed third-party licenses file
+        run: cp THIRD_PARTY_LICENSES.md release-assets/THIRD_PARTY_LICENSES.md
+
+      # SHA256SUMS.txt：sha256sum 兼容格式（“<hash>  <filename>”），
+      # 覆盖三个正式产物，顺序固定。
+      - name: Generate SHA256SUMS.txt for the three release binaries
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          cd release-assets
+          sha256sum \
+            "PassGen-Next-v${version}-windows-arm64.exe" \
+            "PassGen-Next-v${version}-windows-x64.exe" \
+            "PassGen-Next-v${version}-android-arm64-v8a.apk" \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -l
+
+      # 该 tag 的 Release 已存在则失败且不覆盖（避免重跑/重复触发时静默改写已发布资产）。
+      - name: Ensure no existing Release for this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG_NAME 已存在，拒绝覆盖发布"
+            exit 1
+          fi
+          echo "No existing release for $TAG_NAME; will create."
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$TAG_NAME" release-assets/* --title "PassGen-Next $TAG_NAME" --notes-file .github/release-notes.md

@@ -1,0 +1,279 @@
+name: Android
+
+# Android CI：Rust(cargo-ndk 双 ABI) + Gradle 8.9/AGP 8.7.3/Kotlin 2.0.21
+# 仅做测试构建与校验。本工作流不导入 release 签名 secret：
+#   - release 构建为未签名产物（仅供测试，产物命名带 -test-unsigned/-test-debugsigned）
+#   - 模拟器用的 x86_64 APK 由本工作流用 debug keystore 临时重签名并明确标注为 TEST debug 证书
+#   - 正式 signed release 只在 G 的 release.yml 中产生（其构建前必须显式检查 secrets）
+# 本机不构建 APK（无 Android SDK），一切构建都在本 Linux CI 进行。
+# 失败即停：全程不设置 continue-on-error。
+
+on:
+  push:
+    paths:
+      - "android-app/**"
+      - "crates/passgen-android/**"
+      - "crates/passgen-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android-app/**"
+      - "crates/passgen-android/**"
+      - "crates/passgen-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # NDK r28c（官方 dl.google.com repository2-3.xml 可见 ndk;28.2.13676358）
+  ANDROID_NDK_VERSION: "28.2.13676358"
+  # 16KB 页：cargo-ndk 构建原生库时统一加链接参数（arm64 与 x86_64 都设）
+  RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+
+jobs:
+  build-and-test:
+    name: build-and-test (ubuntu, arm64+x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # ---- 工具链安装（全部 pin 完整 commit SHA，tag 见行尾注释） ----
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (platform 35 / build-tools 35 / NDK r28c)
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;28.2.13676358
+
+      - name: Expose Android SDK / NDK paths to cargo-ndk and Gradle
+        run: |
+          set -eux
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          test -x "$SDK_ROOT/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --list_installed | grep -E "ndk;$ANDROID_NDK_VERSION|platforms;android-35|build-tools;35\.0\.0"
+
+      - name: Install Rust stable + Android targets
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch head at pin time)
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install cargo-ndk (taiki-e/install-action, fallback cargo-binstall/cargo install)
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-ndk
+
+      - name: Verify cargo-ndk (install-action 无预编译时回退源码安装，不掩盖失败)
+        run: |
+          set -eux
+          if ! cargo ndk --version; then
+            echo "::warning::install-action 未装上 cargo-ndk，回退 cargo install --locked"
+            cargo install cargo-ndk --locked
+          fi
+          cargo ndk --version
+          cargo ndk --help | head -n 30
+
+      - name: Cache Cargo registry and Android target dirs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/aarch64-linux-android
+            target/x86_64-linux-android
+          key: ${{ runner.os }}-cargo-android-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-android-
+
+      - name: Setup Gradle (cache for wrapper + dependencies)
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          build-root-directory: android-app
+
+      # ---- 原生库：cargo-ndk 双 ABI -> app/src/main/jniLibs/<abi>/ ----
+      - name: Build native libraries (arm64-v8a + x86_64, --locked, 16KB alignment via RUSTFLAGS)
+        run: |
+          set -eux
+          cargo ndk -t arm64-v8a -t x86_64 \
+            -o android-app/app/src/main/jniLibs \
+            build --profile android-release --locked \
+            --manifest-path crates/passgen-android/Cargo.toml \
+            -p passgen-android
+          find android-app/app/src/main/jniLibs -type f -print | sort
+          ls -l android-app/app/src/main/jniLibs/arm64-v8a android-app/app/src/main/jniLibs/x86_64
+
+      - name: Check .so page alignment (>=16KB LOAD) and JNI Java_ symbols
+        run: |
+          set -eux
+          bash scripts/android/check-native-libs.sh android-app/app/src/main/jniLibs
+
+      # ---- Gradle：单元测试 + lint + 测试构建 ----
+      - name: Unit tests and lint (debug)
+        working-directory: android-app
+        run: |
+          set -eux
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:lintDebug --stacktrace
+
+      # 未签名 release（本工作流不注入 ANDROID_KEYSTORE_BASE64，见文件头注释）；
+      # 同时构建 debug（生成 debug keystore 供模拟器测试重签名）与 debug androidTest APK。
+      # ABI splits 产物：app-arm64-v8a-release-unsigned.apk（正式发布候选 ABI）、
+      # app-x86_64-release-unsigned.apk（本 CI 模拟器测试用 ABI）。
+      - name: Assemble release (unsigned test build), debug, and debug androidTest APKs
+        working-directory: android-app
+        run: |
+          set -eux
+          ./gradlew :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          find app/build/outputs/apk -type f -name '*.apk' -print | sort
+
+      - name: Validate split APKs (zipalign -P 16, zero permissions, ABI purity, proguard mapping)
+        run: |
+          set -eux
+          BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          for apk in android-app/app/build/outputs/apk/release/*.apk; do
+            echo "=== $apk"
+            "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$apk"
+            echo "--- permissions (expect none) ---"
+            if "$BUILD_TOOLS/aapt2" dump permissions "$apk" | grep -q 'uses-permission'; then
+              echo "::error::$apk 声明了 uses-permission，违反零权限要求"
+              "$BUILD_TOOLS/aapt2" dump permissions "$apk"
+              exit 1
+            fi
+            echo "--- native libs in APK ---"
+            unzip -l "$apk" | grep -E 'lib/(arm64-v8a|x86_64)/[^ ]+\.so' || { echo "::error::$apk 内未找到 .so"; exit 1; }
+            case "$apk" in
+              *arm64-v8a*)
+                if unzip -l "$apk" | grep -q 'lib/x86_64/'; then echo "::error::arm64 APK 混入 x86_64 .so"; exit 1; fi
+                ;;
+              *x86_64*)
+                if unzip -l "$apk" | grep -q 'lib/arm64-v8a/'; then echo "::error::x86_64 APK 混入 arm64 .so"; exit 1; fi
+                ;;
+              *)
+                echo "::error::APK 命名未带 ABI splits 后缀: $apk"; exit 1 ;;
+            esac
+          done
+          echo "--- proguard mapping keeps JNI class name ---"
+          test -f android-app/app/build/outputs/mapping/release/mapping.txt
+          grep -q 'com.zhihao2022.passgennext.PassGenNative' android-app/app/build/outputs/mapping/release/mapping.txt
+
+      # 本 CI 没有 release secret，release APK 为未签名；为在模拟器运行仪器测试，
+      # 用 assembleDebug 生成的 debug keystore 临时重签名 x86_64 测试 APK。
+      # 该证书仅为 DEBUG TEST CERT，不是正式发布签名（正式签名只在 release.yml）。
+      # androidTest APK 本就是 debug 签名，两者同证书才能 instrumentation。
+      - name: Debug-sign x86_64 test APK for emulator (TEST ONLY, not a release signature)
+        run: |
+          set -eux
+          BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          DEBUG_KS="$HOME/.android/debug.keystore"
+          test -f "$DEBUG_KS"
+          X86_APK="$(ls android-app/app/build/outputs/apk/release/app-x86_64-release*.apk | head -n 1)"
+          echo "input test apk (unsigned): $X86_APK"
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$X86_APK" "$RUNNER_TEMP/app-x86_64-aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$DEBUG_KS" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
+            "$RUNNER_TEMP/app-x86_64-aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
+            | tee "$RUNNER_TEMP/debug-cert.txt"
+          "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
+          mkdir -p test-artifacts
+          cp "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
+             "test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk"
+          cp "$RUNNER_TEMP/debug-cert.txt" test-artifacts/debug-cert.txt
+          echo "NOTE: above certificate is the DEBUG test certificate only." | tee -a test-artifacts/debug-cert.txt
+
+      # ---- 模拟器仪器测试：api 35 / google_apis / x86_64 ----
+      - name: Emulator instrumentation tests (install x86_64 DEBUG-signed test APK + androidTest APK)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            set -x
+            mkdir -p test-artifacts
+            adb install -r "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
+            TEST_APK="$(find android-app/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)"
+            echo "androidTest apk: $TEST_APK"
+            test -n "$TEST_APK"
+            adb install -r "$TEST_APK"
+            adb logcat -c
+            echo "--- smoke launch MainActivity ---"
+            adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
+            adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
+            INST_STATUS="${PIPESTATUS[0]}"
+            sleep 2
+            adb logcat -d > test-artifacts/logcat.txt || true
+            echo "instrument exit=$INST_STATUS"
+            # F 的自定义 Instrumentation 以 finish(-1=全过 / -2=有失败) 收尾，
+            # am instrument 输出 INSTRUMENTATION_CODE: -1/-2 且 stream 含 passed=X/Y 与逐项 ": FAIL"。
+            # am 本身退出码不保证反映测试成败，故以 CODE 行与逐项 FAIL 为准（待首跑核对输出格式）。
+            if ! grep -q 'INSTRUMENTATION_CODE: -1' test-artifacts/instrument.log; then
+              echo "::error::instrumentation 未以 INSTRUMENTATION_CODE: -1 收尾（可能失败或未完成，见 instrument.log artifact）"
+              grep -E 'INSTRUMENTATION_CODE|passed=|: FAIL' test-artifacts/instrument.log || true
+              exit 1
+            fi
+            if grep -Eq ': FAIL$|: FAIL[[:space:]]' test-artifacts/instrument.log; then
+              echo "::error::instrumentation 存在逐项 FAIL（见 instrument.log artifact）"
+              exit 1
+            fi
+            if grep -q 'FAILURES' test-artifacts/instrument.log; then
+              echo "::error::instrumentation reported FAILURES (see instrument.log artifact)"
+              exit 1
+            fi
+            if grep -Eq 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt; then
+              echo "::error::logcat 中出现 FATAL/ANR/UnsatisfiedLinkError（见 logcat.txt artifact）"
+              grep -E 'FATAL EXCEPTION|ANR in com\.zhihao2022\.passgennext|UnsatisfiedLinkError' test-artifacts/logcat.txt || true
+              exit 1
+            fi
+            if [ "$INST_STATUS" -ne 0 ]; then
+              echo "::error::am instrument 非零退出: $INST_STATUS"
+              exit 1
+            fi
+            echo "emulator instrumentation completed without FAILURES/FATAL"
+
+      # ---- 产物：仅测试产物，命名明确标注 unsigned/debugsigned，不得与正式发布混淆 ----
+      - name: Upload x86_64 TEST APK (debug-signed, unsigned-origin release test build)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PassGen-Next-0.2.0-x86_64-test-debugsigned
+          path: test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk
+          if-no-files-found: error
+
+      - name: Upload emulator logs and debug-cert fingerprint (always, for diagnosis)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PassGen-Next-android-emulator-logs
+          path: |
+            test-artifacts/instrument.log
+            test-artifacts/logcat.txt
+            test-artifacts/debug-cert.txt
+          if-no-files-found: warn

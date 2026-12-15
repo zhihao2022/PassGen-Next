@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API <31 备份规则（fullBackupContent）：排除一切（与 allowBackup=false 双保险）。 -->
+<full-backup-content>
+    <exclude domain="root" path="." />
+</full-backup-content>

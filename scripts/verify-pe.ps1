@@ -1,12 +1,14 @@
 <#
 .SYNOPSIS
-    Verifies that a file is a PE/COFF executable for ARM64 (Machine 0xAA64).
+    Verifies that a file is a PE/COFF executable for the expected
+    architecture (ARM64 Machine 0xAA64 by default, or x64 0x8664).
 
 .DESCRIPTION
     Reads the PE headers directly (no external PE tools needed):
       * DOS header signature 'MZ' (0x5A4D, bytes 0x4D 0x5A)
       * e_lfanew (Int32 at offset 0x3C) pointing at the 'PE\0\0' signature
-      * COFF header Machine field (UInt16, little-endian), expected 0xAA64
+      * COFF header Machine field (UInt16, little-endian), expected
+        0xAA64 (ARM64) or 0x8664 (x64), per -ExpectMachine
       * COFF NumberOfSections and SizeOfOptionalHeader
       * OptionalHeader Magic (UInt16, little-endian), expected 0x20B (PE32+)
 
@@ -25,9 +27,11 @@
     script is executed directly, -Path is required.
 
     Verify-PeMachine throws a descriptive error on a non-PE file and, by
-    default, on a Machine mismatch. Pass -AllowNonArm64 to get the result
-    object back instead of a throw for inspection purposes (the object
-    then has IsArm64 = $false).
+    default, on a Machine mismatch against -ExpectMachine (default
+    0xAA64, preserving the original ARM64-only behaviour). Pass
+    -AllowNonArm64 to get the result object back instead of a throw for
+    inspection purposes (the object then has IsArm64 = $false when the
+    binary is not ARM64; MatchesExpected reflects -ExpectMachine).
 
     Compatibility: Windows PowerShell 5.1 only syntax (no PS7 operators).
 
@@ -35,8 +39,16 @@
     Path to the PE file to verify. Required when executing this script
     directly; optional when dot-sourcing only to import Verify-PeMachine.
 
+.PARAMETER ExpectMachine
+    Expected COFF Machine value: 0xAA64 (ARM64, default) or 0x8664
+    (x64). Any other value is rejected. When not given, the historical
+    ARM64 expectation applies unchanged.
+
 .EXAMPLE
     powershell -File .\scripts\verify-pe.ps1 -Path .\target\aarch64-pc-windows-msvc\release\PassGen-Next.exe
+
+.EXAMPLE
+    powershell -File .\scripts\verify-pe.ps1 -Path .\target\x86_64-pc-windows-msvc\release\PassGen-Next.exe -ExpectMachine 0x8664
 
 .EXAMPLE
     . .\scripts\verify-pe.ps1
@@ -50,24 +62,33 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $false, Position = 0)]
-    [string]$Path
+    [string]$Path,
+
+    [Parameter(Mandatory = $false)]
+    [int]$ExpectMachine = 0xAA64
 )
 
 function Verify-PeMachine {
     <#
     .SYNOPSIS
-        Reads PE/COFF headers and verifies Machine == 0xAA64 (ARM64).
+        Reads PE/COFF headers and verifies Machine == 0xAA64 (ARM64)
+        by default, or == 0x8664 (x64) with -ExpectMachine 0x8664.
     .DESCRIPTION
         Returns a PSCustomObject with Path, Machine, MachineHex,
         MachineName, NumberOfSections, SizeOfOptionalHeader,
         OptionalHeaderMagic, OptionalHeaderMagicHex, OptionalHeaderType,
-        IsArm64 and IsPE32Plus. Throws on a non-PE file, on truncated
-        headers, and (unless -AllowNonArm64 is given) on Machine mismatch.
+        IsArm64, IsPE32Plus, ExpectedMachine, ExpectedMachineHex,
+        ExpectedMachineName and MatchesExpected. Throws on a non-PE
+        file, on truncated headers, and (unless -AllowNonArm64 is
+        given) on Machine mismatch against -ExpectMachine.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
+
+        [Parameter(Mandatory = $false)]
+        [int]$ExpectMachine = 0xAA64,
 
         [switch]$AllowNonArm64
     )
@@ -78,9 +99,12 @@ function Verify-PeMachine {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Verify-PeMachine: PE file not found: $Path"
     }
+    if ($ExpectMachine -notin @(0xAA64, 0x8664)) {
+        throw ("Verify-PeMachine: -ExpectMachine must be 0xAA64 (ARM64) or 0x8664 (x64), got 0x{0:X4}." -f $ExpectMachine)
+    }
     $fullPath = (Resolve-Path -LiteralPath $Path).ProviderPath
 
-    $expectedMachine = 0xAA64
+    $expectedMachine = $ExpectMachine
 
     $stream = $null
     $reader = $null
@@ -182,23 +206,34 @@ function Verify-PeMachine {
         $optionalHeaderType = 'None'
     }
 
+    $expectedMachineName = switch ([int]$expectedMachine) {
+        0xAA64 { 'ARM64' }
+        0x8664 { 'x64 (AMD64)' }
+        default { 'Unknown' }
+    }
+    $expectedMachineHex = '0x{0:X4}' -f [int]$expectedMachine
+
     $result = [PSCustomObject]@{
-        Path                   = $fullPath
-        Machine                = [int]$machine
-        MachineHex             = $machineHex
-        MachineName            = $machineName
-        NumberOfSections       = [int]$numberOfSections
-        SizeOfOptionalHeader   = [int]$sizeOfOptionalHeader
-        OptionalHeaderMagic    = $optionalHeaderMagic
-        OptionalHeaderMagicHex = $optionalHeaderMagicHex
-        OptionalHeaderType     = $optionalHeaderType
-        IsArm64                = ([int]$machine -eq $expectedMachine)
-        IsPE32Plus             = ($optionalHeaderMagic -eq 0x20B)
+        Path                    = $fullPath
+        Machine                 = [int]$machine
+        MachineHex              = $machineHex
+        MachineName             = $machineName
+        NumberOfSections        = [int]$numberOfSections
+        SizeOfOptionalHeader    = [int]$sizeOfOptionalHeader
+        OptionalHeaderMagic     = $optionalHeaderMagic
+        OptionalHeaderMagicHex  = $optionalHeaderMagicHex
+        OptionalHeaderType      = $optionalHeaderType
+        IsArm64                 = ([int]$machine -eq 0xAA64)
+        IsPE32Plus              = ($optionalHeaderMagic -eq 0x20B)
+        ExpectedMachine         = [int]$expectedMachine
+        ExpectedMachineHex      = $expectedMachineHex
+        ExpectedMachineName     = $expectedMachineName
+        MatchesExpected         = ([int]$machine -eq [int]$expectedMachine)
     }
 
-    if (-not $result.IsArm64 -and -not $AllowNonArm64) {
-        throw ("PE Machine mismatch for '{0}': expected 0xAA64 (ARM64) but found {1} ({2}). " +
-               'This is not an ARM64 Windows binary; refusing to treat it as one.') -f $fullPath, $machineHex, $machineName
+    if (-not $result.MatchesExpected -and -not $AllowNonArm64) {
+        throw ("PE Machine mismatch for '{0}': expected {1} ({2}) but found {3} ({4}). " +
+               'Refusing to treat it as the expected architecture binary.') -f $fullPath, $expectedMachineHex, $expectedMachineName, $machineHex, $machineName
     }
 
     return $result
@@ -214,7 +249,7 @@ if (-not $isDotSourced) {
 
     $ErrorActionPreference = 'Stop'
 
-    $peInfo = Verify-PeMachine -Path $Path
+    $peInfo = Verify-PeMachine -Path $Path -ExpectMachine $ExpectMachine
 
     Write-Host ('PE file:              {0}' -f $peInfo.Path)
     Write-Host ('Machine:              {0} ({1})' -f $peInfo.MachineHex, $peInfo.MachineName)
@@ -226,9 +261,9 @@ if (-not $isDotSourced) {
         Write-Warning 'No OptionalHeader present (SizeOfOptionalHeader = 0).'
     }
     if (-not $peInfo.IsPE32Plus) {
-        Write-Warning ('Expected PE32+ OptionalHeader Magic 0x20B for an ARM64 Windows executable, but found {0} ({1}).' -f $peInfo.OptionalHeaderMagicHex, $peInfo.OptionalHeaderType)
+        Write-Warning ('Expected PE32+ OptionalHeader Magic 0x20B for a {0} Windows executable, but found {1} ({2}).' -f $peInfo.ExpectedMachineName, $peInfo.OptionalHeaderMagicHex, $peInfo.OptionalHeaderType)
     }
-    Write-Host 'Result:               OK - ARM64 PE (Machine 0xAA64)'
+    Write-Host ('Result:               OK - {0} PE (Machine {1}, expected {2} / {3})' -f $peInfo.MachineName, $peInfo.MachineHex, $peInfo.ExpectedMachineHex, $peInfo.ExpectedMachineName)
 
     # Emit the object so callers using '&' can capture it, e.g.
     #   $info = & .\scripts\verify-pe.ps1 -Path $exe

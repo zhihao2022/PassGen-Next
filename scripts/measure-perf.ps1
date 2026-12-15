@@ -6,23 +6,32 @@
 .DESCRIPTION
     Steps:
       1. Unless -SkipBuild is given, run:
-             cargo build --release --target aarch64-pc-windows-msvc -p passgen-windows
+             cargo build --release --target <exe-target> -p passgen-windows
          (retried a few times on failure, e.g. if another agent briefly
-         holds the cargo build lock on the same machine).
+         holds the cargo build lock on the same machine). The exe target
+         is -Target when given, otherwise aarch64-pc-windows-msvc (the
+         historical default).
       2. Report the exe size in bytes and MB (1 MB = 1048576 bytes; the
          acceptance target is <= 1 MB, reported truthfully either way).
-      3. Verify PE Machine == 0xAA64 (ARM64) via the sibling verify-pe.ps1.
+      3. Verify PE Machine via the sibling verify-pe.ps1: 0xAA64 (ARM64)
+         for aarch64-pc-windows-msvc, 0x8664 (x64) for
+         x86_64-pc-windows-msvc.
       4. Latency: create a throwaway benchmark crate under the system
          Temp directory (independent small project with a path dependency
          on crates\passgen-core; nothing is written into this repo),
-         build it --release --offline for the host target, and time
+         build it --release --offline, and time
          passgen_core::generate() per call with std::time::Instant for:
            * the default Config (length 32, all classes, require_each_type)
            * length 128, all classes selected, require_each_type
-         Each configuration is timed -Samples times after a short
-         uncounted warm-up. Reports median / p95 / max / min / mean in
-         microseconds and whether the default configuration is <= 10 ms
-         (10000 us). The temporary crate is deleted after measurement.
+         The benchmark crate follows the HOST target by default (no
+         --target, as before). When -Target is given it is passed
+         through as --target as well (the target's std must already be
+         installed; this script reports that clearly instead of
+         installing anything). Each configuration is timed -Samples
+         times after a short uncounted warm-up. Reports median / p95 /
+         max / min / mean in microseconds and whether the default
+         configuration is <= 10 ms (10000 us). The temporary crate is
+         deleted after measurement.
       5. Idle memory / working set is NOT measured: that requires
          launching the GUI, which this script deliberately never does
          (another agent owns GUI testing on this machine). It is
@@ -36,14 +45,30 @@
 
 .PARAMETER SkipBuild
     Skip the 'cargo build' of passgen-windows and measure the already
-    built target\aarch64-pc-windows-msvc\release\PassGen-Next.exe.
+    built target\<exe-target>\release\PassGen-Next.exe.
     The temporary benchmark crate is still built.
+
+.PARAMETER Target
+    Optional target triple: 'aarch64-pc-windows-msvc' or
+    'x86_64-pc-windows-msvc'. When given, it selects BOTH the
+    passgen-windows exe build/PE verification AND the temporary
+    benchmark crate build (--target <Target>); the target std must
+    already be installed (rustup target add <Target>), otherwise this
+    script fails with an explicit message. When not given, behaviour
+    is unchanged: the exe defaults to aarch64-pc-windows-msvc and the
+    benchmark crate follows the host target. A benchmark binary built
+    for a different target than the host only runs via Windows
+    emulation (x86_64 on ARM64; aarch64 on x86_64 cannot run and is
+    rejected explicitly before execution).
 
 .EXAMPLE
     powershell -File .\scripts\measure-perf.ps1
 
 .EXAMPLE
     powershell -File .\scripts\measure-perf.ps1 -Samples 1000 -SkipBuild
+
+.EXAMPLE
+    powershell -File .\scripts\measure-perf.ps1 -Target x86_64-pc-windows-msvc
 
 .NOTES
     Requires cargo/rustc on PATH. The benchmark build uses --offline
@@ -59,7 +84,10 @@ param(
     [int]$Samples = 1000,
 
     [Parameter(Mandatory = $false)]
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+
+    [Parameter(Mandatory = $false)]
+    [string]$Target = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,12 +95,26 @@ $ErrorActionPreference = 'Stop'
 if ($Samples -lt 1) {
     throw "measure-perf.ps1: -Samples must be >= 1, got $Samples."
 }
+if (-not [string]::IsNullOrWhiteSpace($Target)) {
+    if ($Target -notin @('aarch64-pc-windows-msvc', 'x86_64-pc-windows-msvc')) {
+        throw "measure-perf.ps1: -Target must be 'aarch64-pc-windows-msvc' or 'x86_64-pc-windows-msvc', got '$Target'."
+    }
+}
+else {
+    $Target = ''
+}
 
-# --- Constants -----------------------------------------------------------
-$TargetTriple = 'aarch64-pc-windows-msvc'
+# --- Constants / target-derived values -----------------------------------
 $PackageName  = 'passgen-windows'
 $BinaryName   = 'PassGen-Next'
 $BudgetUs     = 10000    # 10 ms, in microseconds
+# Exe target keeps the historical aarch64 default when -Target is absent.
+$ExeTargetTriple = if ($Target -ne '') { $Target } else { 'aarch64-pc-windows-msvc' }
+# Empty benchmark target means: build the temp crate for the host (no --target).
+$BenchTargetTriple = $Target
+$ExpectedMachine = if ($ExeTargetTriple -eq 'aarch64-pc-windows-msvc') { 0xAA64 } else { 0x8664 }
+$ExpectedMachineHex = if ($ExeTargetTriple -eq 'aarch64-pc-windows-msvc') { '0xAA64' } else { '0x8664' }
+$ExpectedMachineName = if ($ExeTargetTriple -eq 'aarch64-pc-windows-msvc') { 'ARM64' } else { 'x64 (AMD64)' }
 
 # --- Resolve repo root from this script's location -----------------------
 $ScriptDir = $PSScriptRoot
@@ -125,6 +167,13 @@ try {
         Write-Host "Repository root : $RepoRoot"
         Write-Host ("Samples         : {0} per configuration (plus warm-up, not counted)" -f $Samples)
         Write-Host ("SkipBuild       : {0}" -f $SkipBuild.IsPresent)
+        if ($Target -ne '') {
+            Write-Host "Target (-Target) : $Target (exe + benchmark crate --target)"
+        }
+        else {
+            Write-Host 'Target (-Target) : (not specified; exe defaults to aarch64-pc-windows-msvc, benchmark follows host)'
+        }
+        Write-Host "Exe target      : $ExeTargetTriple (expect PE Machine $ExpectedMachineHex / $ExpectedMachineName)"
         Write-Host 'GUI/clipboard   : never launched / never touched by this script'
         Write-Host ''
 
@@ -173,21 +222,48 @@ try {
         Write-Host "      PROCESSOR_ARCH  : $env:PROCESSOR_ARCHITECTURE"
         Write-Host "      OS              : $osCaption"
         Write-Host "      Measured at     : $measuredAt"
+
+        # Effective benchmark target: explicit -Target, else the host.
+        $EffectiveBenchTarget = if ($BenchTargetTriple -ne '') { $BenchTargetTriple } else { $rustcHost }
+        Write-Host "      Benchmark target: $EffectiveBenchTarget$(if ($BenchTargetTriple -eq '') { ' (host, no --target)' } else { ' (-Target)' })"
+
+        # When -Target is given explicitly, its std must already be
+        # installed (this script never installs targets). Fail early
+        # with an explicit message instead of a raw cargo error.
+        if ($Target -ne '') {
+            $rustupCommand = Get-Command rustup -ErrorAction SilentlyContinue
+            if ($null -eq $rustupCommand) {
+                throw "Required tool 'rustup' was not found on PATH; cannot verify that target '$Target' is installed. Install Rust (rustup), run 'rustup target add $Target', then re-run this script."
+            }
+            $installedRaw = & rustup target list --installed
+            if ($LASTEXITCODE -ne 0) {
+                throw "'rustup target list --installed' failed with exit code $LASTEXITCODE."
+            }
+            $installedTargets = @()
+            foreach ($line in @($installedRaw)) {
+                $trimmed = ([string]$line).Trim()
+                if ($trimmed -ne '') { $installedTargets += $trimmed }
+            }
+            if ($installedTargets -notcontains $Target) {
+                throw "Target '$Target' std is not installed for this toolchain (installed: $($installedTargets -join ', ')). Install it with: rustup target add $Target (requires network), then re-run this script. measure-perf.ps1 does not install targets automatically."
+            }
+            Write-Host "      Target $Target is installed."
+        }
         Write-Host ''
 
-        # --- 2. Build the ARM64 exe (unless -SkipBuild) ----------------
+        # --- 2. Build the exe for the exe target (unless -SkipBuild) ---
         if ($SkipBuild) {
             Write-Host '[2/5] -SkipBuild given: not building passgen-windows.'
         }
         else {
-            Write-Host "[2/5] Building: cargo build --release --target $TargetTriple -p $PackageName ..."
-            Invoke-CargoWithRetry -CargoArgs @('build', '--release', '--target', $TargetTriple, '-p', $PackageName) -MaxAttempts 3 -RetryDelaySeconds 10
+            Write-Host "[2/5] Building: cargo build --release --target $ExeTargetTriple -p $PackageName ..."
+            Invoke-CargoWithRetry -CargoArgs @('build', '--release', '--target', $ExeTargetTriple, '-p', $PackageName) -MaxAttempts 3 -RetryDelaySeconds 10
         }
         Write-Host ''
 
         # --- 3. Exe size + PE Machine ----------------------------------
         Write-Host '[3/5] Locating exe, measuring size, verifying PE Machine ...'
-        $sourceExe = Join-Path $RepoRoot "target\$TargetTriple\release\$BinaryName.exe"
+        $sourceExe = Join-Path $RepoRoot "target\$ExeTargetTriple\release\$BinaryName.exe"
         if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
             throw "Build artifact not found: $sourceExe. Build first (omit -SkipBuild)."
         }
@@ -203,11 +279,11 @@ try {
         if (-not (Test-Path -LiteralPath $VerifyScript -PathType Leaf)) {
             throw "PE verification script not found: $VerifyScript"
         }
-        $peInfo = & $VerifyScript -Path $sourceExe
+        $peInfo = & $VerifyScript -Path $sourceExe -ExpectMachine $ExpectedMachine
         if ($null -eq $peInfo) { throw 'verify-pe.ps1 produced no result.' }
         $peInfo = @($peInfo) | Select-Object -Last 1
-        if ($peInfo.MachineHex -ne '0xAA64') {
-            throw ("PE verification failed: expected Machine 0xAA64 (ARM64) but got {0} ({1})." -f $peInfo.MachineHex, $peInfo.MachineName)
+        if ($peInfo.MachineHex -ne $ExpectedMachineHex) {
+            throw ("PE verification failed: expected Machine {0} ({1}) but got {2} ({3})." -f $ExpectedMachineHex, $ExpectedMachineName, $peInfo.MachineHex, $peInfo.MachineName)
         }
         Write-Host ("      PE Machine      : {0} ({1}); NumberOfSections: {2}; OptionalHeader Magic: {3} ({4})" -f $peInfo.MachineHex, $peInfo.MachineName, $peInfo.NumberOfSections, $peInfo.OptionalHeaderMagicHex, $peInfo.OptionalHeaderType)
         $sha256 = (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -327,25 +403,49 @@ fn main() {
 '@
         [System.IO.File]::WriteAllText((Join-Path $tempSrcDir 'main.rs'), $benchRs, [System.Text.Encoding]::ASCII)
 
-        # Build the bench crate for the HOST target in its own Temp target dir.
+        # Build the bench crate in its own Temp target dir: for the host
+        # by default, or for -Target (--target) when explicitly given.
         Push-Location -LiteralPath $TempBenchDir
         try {
-            Invoke-CargoWithRetry -CargoArgs @('build', '--release', '--offline') -MaxAttempts 3 -RetryDelaySeconds 10
+            if ($BenchTargetTriple -ne '') {
+                Invoke-CargoWithRetry -CargoArgs @('build', '--release', '--offline', '--target', $BenchTargetTriple) -MaxAttempts 3 -RetryDelaySeconds 10
+            }
+            else {
+                Invoke-CargoWithRetry -CargoArgs @('build', '--release', '--offline') -MaxAttempts 3 -RetryDelaySeconds 10
+            }
         }
         finally {
             Pop-Location
         }
 
-        $benchExe = Join-Path $TempBenchDir "target\release\passgen-bench.exe"
-        if (-not (Test-Path -LiteralPath $benchExe -PathType Leaf)) {
-            # Newer cargo may place it under the host triple directory.
-            $candidate = Join-Path $TempBenchDir "target\$rustcHost\release\passgen-bench.exe"
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-                $benchExe = $candidate
+        if ($BenchTargetTriple -ne '') {
+            $benchExe = Join-Path $TempBenchDir "target\$BenchTargetTriple\release\passgen-bench.exe"
+            if (-not (Test-Path -LiteralPath $benchExe -PathType Leaf)) {
+                throw "Benchmark executable not found: $benchExe (built with --target $BenchTargetTriple)."
             }
-            else {
-                throw "Benchmark executable not found under $TempBenchDir\target (looked for passgen-bench.exe)."
+        }
+        else {
+            $benchExe = Join-Path $TempBenchDir "target\release\passgen-bench.exe"
+            if (-not (Test-Path -LiteralPath $benchExe -PathType Leaf)) {
+                # Newer cargo may place it under the host triple directory.
+                $candidate = Join-Path $TempBenchDir "target\$rustcHost\release\passgen-bench.exe"
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                    $benchExe = $candidate
+                }
+                else {
+                    throw "Benchmark executable not found under $TempBenchDir\target (looked for passgen-bench.exe)."
+                }
             }
+        }
+
+        # A cross-target benchmark binary only runs via emulation
+        # (x86_64 on ARM64). ARM64 binaries cannot run on an x86_64
+        # host at all; say so explicitly instead of failing obscurely.
+        if ($BenchTargetTriple -ne '' -and $BenchTargetTriple -ne $rustcHost) {
+            if ($BenchTargetTriple -eq 'aarch64-pc-windows-msvc' -and $rustcHost -eq 'x86_64-pc-windows-msvc') {
+                throw "Benchmark binary target '$BenchTargetTriple' cannot execute on this x86_64 host (Windows x86_64 cannot run ARM64 binaries). Omit -Target so the benchmark follows the host, or run on an ARM64 host."
+            }
+            Write-Warning ("Benchmark binary target '{0}' differs from host '{1}': it will run under Windows emulation, so timings reflect emulation, not native execution." -f $BenchTargetTriple, $rustcHost)
         }
 
         Write-Host ("      Running benchmark ({0} timed samples per configuration) ..." -f $Samples)
@@ -402,8 +502,8 @@ fn main() {
         Write-Host "Machine              : $env:COMPUTERNAME ($processorName, $env:PROCESSOR_ARCHITECTURE, $osCaption)"
         Write-Host "cargo --version      : $cargoVersion"
         Write-Host "rustc --version      : $rustcVersion"
-        Write-Host "Build target         : $TargetTriple"
-        Write-Host "Benchmark target     : $rustcHost (host target of the temp crate)"
+        Write-Host "Build target         : $ExeTargetTriple"
+        Write-Host "Benchmark target     : $EffectiveBenchTarget$(if ($BenchTargetTriple -eq '') { ' (host target of the temp crate)' } else { ' (-Target)' })"
         Write-Host "Samples              : $Samples per configuration (+20 warm-up, not counted)"
         Write-Host "Exe                  : $sourceExe"
         Write-Host "Exe size (bytes)     : $sizeBytes"
@@ -433,8 +533,8 @@ fn main() {
             CargoVersion          = [string]$cargoVersion
             RustcVersion          = [string]$rustcVersion
             RustcHost             = $rustcHost
-            BuildTarget           = $TargetTriple
-            BenchmarkTarget       = $rustcHost
+            BuildTarget           = $ExeTargetTriple
+            BenchmarkTarget       = $EffectiveBenchTarget
             Samples               = $Samples
             ExePath               = $sourceExe
             ExeSizeBytes          = $sizeBytes

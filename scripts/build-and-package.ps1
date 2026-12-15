@@ -1,25 +1,29 @@
 <#
 .SYNOPSIS
-    Builds PassGen-Next for aarch64-pc-windows-msvc and packages the
-    deliverable exe plus its SHA256 file.
+    Builds PassGen-Next for aarch64-pc-windows-msvc (default) or
+    x86_64-pc-windows-msvc and packages the deliverable exe plus its
+    SHA256 file.
 
 .DESCRIPTION
     Steps:
       1. Check rustc / cargo / rustup are on PATH (clear error, non-zero
          exit if missing). Record 'cargo --version'.
-      2. Check 'rustup target list --installed' contains
-         aarch64-pc-windows-msvc; if not, run 'rustup target add'
-         (this requires network access).
+      2. Check 'rustup target list --installed' contains the requested
+         target; if not, run 'rustup target add' for it (this requires
+         network access).
       3. Unless -SkipBuild is given, run:
-             cargo build --release --target aarch64-pc-windows-msvc -p passgen-windows
-      4. Locate target\aarch64-pc-windows-msvc\release\PassGen-Next.exe
-         (error if missing).
+             cargo build --release --target <Target> -p passgen-windows
+      4. Locate target\<Target>\release\PassGen-Next.exe (error if
+         missing).
       5. Verify with the sibling verify-pe.ps1 that the PE Machine is
-         0xAA64 (ARM64); abort packing on any mismatch.
-      6. Copy the exe to <OutputDir>\PassGen-Next-v0.1.0-windows-arm64.exe
-         and write <OutputDir>\PassGen-Next-v0.1.0-windows-arm64.exe.sha256
+         0xAA64 (ARM64) for aarch64-pc-windows-msvc or 0x8664 (x64) for
+         x86_64-pc-windows-msvc; abort packing on any mismatch.
+      6. Copy the exe to <OutputDir>\PassGen-Next-v<Version>-windows-<arch>.exe
+         (arch is 'arm64' or 'x64', derived from -Target) and write
+         <OutputDir>\PassGen-Next-v<Version>-windows-<arch>.exe.sha256
          in sha256sum-compatible format:
-             <lowercase-hex-sha256><two spaces>PassGen-Next-v0.1.0-windows-arm64.exe
+             <lowercase-hex-sha256><two spaces>PassGen-Next-v<Version>-windows-<arch>.exe
+         With defaults this is PassGen-Next-v0.2.0-windows-arm64.exe.
       7. Print the artifact size (bytes and MB), SHA256 and PE Machine
          value for the acceptance record.
 
@@ -43,24 +47,42 @@
 
 .PARAMETER SkipBuild
     Skip the 'cargo build' step and package the already-built artifact
-    at target\aarch64-pc-windows-msvc\release\PassGen-Next.exe.
+    at target\<Target>\release\PassGen-Next.exe.
 
 .PARAMETER OutputDir
     Directory for the packaged exe and .sha256 file. Default: .\dist
     (relative to the repository root).
 
+.PARAMETER Target
+    Rust target triple to build/package: 'aarch64-pc-windows-msvc'
+    (default, arch label 'arm64', expected PE Machine 0xAA64) or
+    'x86_64-pc-windows-msvc' (arch label 'x64', expected PE Machine
+    0x8664). With no parameters the behaviour is the historical ARM64
+    flow, except the deliverable version default is now 0.2.0.
+
+.PARAMETER Version
+    Deliverable version string used in the output file name
+    PassGen-Next-v<Version>-windows-<arch>.exe. Default: 0.2.0.
+    Must be a plain version token (letters/digits/dot/dash/underscore,
+    no path separators).
+
 .EXAMPLE
     powershell -File .\scripts\build-and-package.ps1
+
+.EXAMPLE
+    powershell -File .\scripts\build-and-package.ps1 -Target x86_64-pc-windows-msvc
 
 .EXAMPLE
     powershell -File .\scripts\build-and-package.ps1 -SkipBuild -OutputDir .\dist
 
 .NOTES
     Requires Rust (rustup) with cargo/rustc on PATH. Installing the
-    aarch64-pc-windows-msvc target (only if not already installed)
-    requires network access. Runs under $ErrorActionPreference='Stop'.
-    Note: the deliverable version 'v0.1.0' below must be kept in sync
-    with [workspace.package] version in the root Cargo.toml.
+    requested target (only if not already installed) requires network
+    access. Runs under $ErrorActionPreference='Stop'.
+    Note: -Version (default '0.2.0') is the deliverable version and
+    must be kept in sync with the [workspace.package] version in the
+    root Cargo.toml by whoever cuts the release; this script does not
+    read or rewrite Cargo.toml.
 #>
 [CmdletBinding()]
 param(
@@ -72,23 +94,44 @@ param(
     [switch]$SkipBuild,
 
     [Parameter(Mandatory = $false)]
-    [string]$OutputDir = '.\dist'
+    [string]$OutputDir = '.\dist',
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet('aarch64-pc-windows-msvc', 'x86_64-pc-windows-msvc')]
+    [string]$Target = 'aarch64-pc-windows-msvc',
+
+    [Parameter(Mandatory = $false)]
+    [string]$Version = '0.2.0'
 )
 
 $ErrorActionPreference = 'Stop'
 
-# --- Constants -----------------------------------------------------------
-$TargetTriple  = 'aarch64-pc-windows-msvc'
+# --- Constants / target-derived values -----------------------------------
+$TargetTriple  = $Target
 $PackageName   = 'passgen-windows'
 $BinaryName    = 'PassGen-Next'
-$Version       = '0.1.0'
-$OutputExeName = "PassGen-Next-v$Version-windows-arm64.exe"
+if ($TargetTriple -eq 'aarch64-pc-windows-msvc') {
+    $ArchLabel           = 'arm64'
+    $ExpectedMachine     = 0xAA64
+    $ExpectedMachineHex  = '0xAA64'
+    $ExpectedMachineName = 'ARM64'
+}
+else {
+    $ArchLabel           = 'x64'
+    $ExpectedMachine     = 0x8664
+    $ExpectedMachineHex  = '0x8664'
+    $ExpectedMachineName = 'x64 (AMD64)'
+}
+$OutputExeName = "PassGen-Next-v$Version-windows-$ArchLabel.exe"
 
 if ($Configuration -ne 'Release') {
     throw "build-and-package.ps1: only -Configuration Release is supported, got '$Configuration'."
 }
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     throw 'build-and-package.ps1: -OutputDir must not be empty.'
+}
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -notmatch '^[A-Za-z0-9][A-Za-z0-9.\-_]*$') {
+    throw "build-and-package.ps1: -Version must be a plain version token such as '0.2.0' (letters/digits/dot/dash/underscore, no path separators), got '$Version'."
 }
 
 # --- Resolve repo root from this script's location -----------------------
@@ -111,6 +154,9 @@ try {
     Write-Host "Repository root : $RepoRoot"
     Write-Host "Configuration   : Release"
     Write-Host "Target triple   : $TargetTriple"
+    Write-Host "Arch label      : $ArchLabel"
+    Write-Host "Version         : $Version"
+    Write-Host "Expected PE     : $ExpectedMachineHex ($ExpectedMachineName)"
     Write-Host "OutputDir       : $OutputDir (resolved against repository root)"
     Write-Host ''
 
@@ -124,7 +170,7 @@ try {
         Write-Host ("      {0,-8} {1}" -f $tool, $toolCommand.Source)
     }
 
-    # --- 2. aarch64-pc-windows-msvc target installed? --------------------
+    # --- 2. Requested target installed? ----------------------------------
     Write-Host '[2/7] Checking installed rustup targets ...'
     $installedRaw = & rustup target list --installed
     if ($LASTEXITCODE -ne 0) {
@@ -183,19 +229,19 @@ try {
     }
     Write-Host "      Found: $sourceExe"
 
-    # --- 5. Verify PE Machine == 0xAA64 (ARM64) ---------------------------
-    Write-Host '[5/7] Verifying PE header with verify-pe.ps1 (expect Machine 0xAA64 / ARM64) ...'
+    # --- 5. Verify PE Machine matches the requested target ----------------
+    Write-Host ("[5/7] Verifying PE header with verify-pe.ps1 (expect Machine {0} / {1}) ..." -f $ExpectedMachineHex, $ExpectedMachineName)
     $verifyScript = Join-Path $ScriptDir 'verify-pe.ps1'
     if (-not (Test-Path -LiteralPath $verifyScript -PathType Leaf)) {
         throw "PE verification script not found: $verifyScript . It must sit next to build-and-package.ps1 in the scripts folder."
     }
-    $peInfo = & $verifyScript -Path $sourceExe
+    $peInfo = & $verifyScript -Path $sourceExe -ExpectMachine $ExpectedMachine
     if ($null -eq $peInfo) {
         throw 'verify-pe.ps1 produced no result; aborting packaging.'
     }
     $peInfo = @($peInfo) | Select-Object -Last 1
-    if ($peInfo.MachineHex -ne '0xAA64') {
-        throw ("PE verification failed: expected Machine 0xAA64 (ARM64) but got {0} ({1}) for '{2}'. Aborting packaging." -f $peInfo.MachineHex, $peInfo.MachineName, $sourceExe)
+    if ($peInfo.MachineHex -ne $ExpectedMachineHex) {
+        throw ("PE verification failed: expected Machine {0} ({1}) but got {2} ({3}) for '{4}'. Aborting packaging." -f $ExpectedMachineHex, $ExpectedMachineName, $peInfo.MachineHex, $peInfo.MachineName, $sourceExe)
     }
     Write-Host ("      Machine: {0} ({1}); NumberOfSections: {2}; OptionalHeader Magic: {3} ({4})" -f $peInfo.MachineHex, $peInfo.MachineName, $peInfo.NumberOfSections, $peInfo.OptionalHeaderMagicHex, $peInfo.OptionalHeaderType)
 
@@ -230,6 +276,9 @@ try {
     Write-Host '================ PassGen-Next packaging summary ================'
     Write-Host ("cargo --version : {0}" -f $cargoVersion)
     Write-Host ("rustc --version : {0}" -f $rustcVersion)
+    Write-Host ("Target triple   : {0}" -f $TargetTriple)
+    Write-Host ("Arch label      : {0}" -f $ArchLabel)
+    Write-Host ("Version         : {0}" -f $Version)
     Write-Host ("Source exe      : {0}" -f $sourceExe)
     Write-Host ("Deliverable exe : {0}" -f $destExe)
     Write-Host ("Size (bytes)    : {0}" -f $sizeBytes)
