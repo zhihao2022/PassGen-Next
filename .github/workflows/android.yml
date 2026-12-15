@@ -213,6 +213,18 @@ jobs:
           cp "$RUNNER_TEMP/debug-cert.txt" test-artifacts/debug-cert.txt
           echo "NOTE: above certificate is the DEBUG test certificate only." | tee -a test-artifacts/debug-cert.txt
 
+      # GitHub Ubuntu runner 的 KVM 设备默认不可达：不放通则模拟器无硬件加速、
+      # 永远不注册为 adb 设备（run 49455225292 实测：03:29 启动、600s 后 boot timeout）。
+      # 按 reactivecircus 官方指引写入 udev 规则放通 /dev/kvm（仅本 runner）。
+      - name: Enable KVM (Linux emulator hardware acceleration)
+        run: |
+          set -x
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
       # ---- 模拟器仪器测试：api 35 / google_apis / x86_64 ----
       - name: Emulator instrumentation tests (install x86_64 DEBUG-signed test APK + androidTest APK)
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
