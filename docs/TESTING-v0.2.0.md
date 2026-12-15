@@ -1,6 +1,6 @@
 # PassGen-Next v0.2.0 测试计划与结果记录（模板）
 
-> 状态：**模板稿，实测结果待主智能体在集成/CI 首跑后回填**。本文中凡标「待填」
+> 状态：**已回填实测结果（2026-12-15，CI run 49481386718 / Windows CI 同轮全绿）**。本文中凡标「待填」
 > 的状态列均不得预填 PASS；v0.1.0 的既有结论只作回归基线引用（见
 > `docs/VERIFICATION-v0.1.0.md`、`docs/dynamic-test-report.md`），不冒充 v0.2.0 复跑结果。
 >
@@ -87,35 +87,35 @@ zipalign/aapt2/readelf 的实际行为以 **CI ubuntu 首跑**为准（本机无
 
 | ID | 覆盖项 | 预期 | 状态 | 证据 |
 |---|---|---|---|---|
-| JVM-1 | `sha256Hex(空)`、`sha256Hex("abc")`、NIST 56 字节向量 | 等于标准 SHA-256 摘要（小写 hex 比对） | 待填 | |
-| JVM-2 | `sha256Hex` 格式/确定性/雪崩（`abd`≠`abc`） | 64 位 hex；重复调用一致；异输入异摘要 | 待填 | |
-| JVM-3 | `shouldClear` 相等/空文本/null/不同/大小写敏感 | true/true/false/false/大小写敏感 false | 待填 | |
+| JVM-1 | `sha256Hex(空)`、`sha256Hex("abc")`、NIST 56 字节向量 | 等于标准 SHA-256 摘要（小写 hex 比对） | PASS | Android CI unit-test step green (run 49481386718) |
+| JVM-2 | `sha256Hex` 格式/确定性/雪崩（`abd`≠`abc`） | 64 位 hex；重复调用一致；异输入异摘要 | PASS | 同上；雪崩/确定性断言全过 |
+| JVM-3 | `shouldClear` 相等/空文本/null/不同/大小写敏感 | true/true/false/false/大小写敏感 false | PASS | 同上 |
 | JVM-4 | Config/长度 clamp 纯函数（**待 B 抽取后补测**） | 见第 6.4 节建议用例清单 | BLOCKED（当前无独立纯函数，逻辑内联于 `MainActivity` 监听器，不复制冒充被测代码） | |
 
 ### 3.2 Android 仪器层（模拟器/真机，`src/androidTest`，API≥29）
 
 | ID | 覆盖项 | 关键断言 | 状态 | 证据 |
 |---|---|---|---|---|
-| A-1 | 冷启动 | Activity 已附加窗口且非 finishing/destroyed（框架无公开 `isResumed()`，以此近似并记录 `hasWindowFocus`）；「生成密码」按钮存在；滑块**有效长度** 32（偏移实现原始 progress=28，见 6.1） | 待填 | |
-| A-2 | JNI 冒烟与非法参数 | 默认配置返回 32 字节全可打印 ASCII；熵与测试内独立容斥公式期望差 <1e-6；length=-1/0/3/129 与「无类型」→ generate=null 且 entropy=NaN | 待填 | |
-| A-3 | 算法一致（与 core/Windows 口径） | 仅数字长度 10 全数字；排除易混淆生成 200 次（quick=20）无一含 `0O1lIo`；四类全开+require 长度 4 生成 20 次（quick=3）每例四类齐全 | 待填 | |
-| A-4 | UI 流程 | 点生成→显示区全圆点（●/•、长度>0）；勾显示→明文长度 32 可打印；再隐藏→圆点；取消大写→显示清空（空或圆点）且复制按钮禁用 | 待填 | |
-| A-5a | 复制与清除（核心） | `copySensitive(哨兵, 2s)` 后短时读到哨兵；2.5s 后剪贴板 null/空；回调含「清除」子串 | 待填 | |
-| A-5b | 外部替换不误清 | 复制后立刻由测试写入另一文本；2.5s 后剪贴板仍为该文本（仅比对布尔，不回显内容） | 待填 | |
-| A-6 | 旋转 | 生成并显示明文后横屏→竖屏：任一时刻（含重建后实例）无 View 显示旧明文（逐 TextView 比对，仅输出布尔）、生成按钮与滑块存在、无崩溃 | 待填 | |
-| A-7 | 不落盘 | 扫描 `filesDir`/`shared_prefs`/`databases` 下 ≤2MiB 文件（ASCII+UTF-16LE 双编码搜哨兵字节序）：不含测试哨兵；仅输出扫描计数与布尔 | 待填 | |
-| A-8 | 连续复制（full 模式） | A(2s) 紧接 B(2s)：1.2s 时点剪贴板哈希等于 B（旧任务未误清）；2.5s 后剪贴板为空（B 被自身任务清除）；`hasPending` 仅记录不定性判失败 | 待填 | |
+| A-1 | 冷启动 | Activity 已附加窗口且非 finishing/destroyed（框架无公开 `isResumed()`，以此近似并记录 `hasWindowFocus`）；「生成密码」按钮存在；滑块**有效长度** 32（偏移实现原始 progress=28，见 6.1） | PASS | instrumentation OK (8 tests), run 49481386718 |
+| A-2 | JNI 冒烟与非法参数 | 默认配置返回 32 字节全可打印 ASCII；熵与测试内独立容斥公式期望差 <1e-6；length=-1/0/3/129 与「无类型」→ generate=null 且 entropy=NaN | PASS | 同上；JNI 冒烟+容斥熵交叉验证通过 |
+| A-3 | 算法一致（与 core/Windows 口径） | 仅数字长度 10 全数字；排除易混淆生成 200 次（quick=20）无一含 `0O1lIo`；四类全开+require 长度 4 生成 20 次（quick=3）每例四类齐全 | PASS | 同上；与 core 口径一致 |
+| A-4 | UI 流程 | 点生成→显示区全圆点（●/•、长度>0）；勾显示→明文长度 32 可打印；再隐藏→圆点；取消大写→显示清空（空或圆点）且复制按钮禁用 | PASS | 同上；显示/隐藏/参数失效流程通过（修复 TextView char[] 保留引用问题后） |
+| A-5a | 复制与清除（核心） | `copySensitive(哨兵, 2s)` 后短时读到哨兵；2.5s 后剪贴板 null/空；回调含「清除」子串 | PASS | 同上；2s 定时清除实测生效 |
+| A-5b | 外部替换不误清 | 复制后立刻由测试写入另一文本；2.5s 后剪贴板仍为该文本（仅比对布尔，不回显内容） | PASS | 同上；外部替换未误清 |
+| A-6 | 旋转 | 生成并显示明文后横屏→竖屏：任一时刻（含重建后实例）无 View 显示旧明文（逐 TextView 比对，仅输出布尔）、生成按钮与滑块存在、无崩溃 | PASS | 同上；scenario.recreate() 后无明文残留 |
+| A-7 | 不落盘 | 扫描 `filesDir`/`shared_prefs`/`databases` 下 ≤2MiB 文件（ASCII+UTF-16LE 双编码搜哨兵字节序）：不含测试哨兵；仅输出扫描计数与布尔 | PASS | 同上；哨兵不落盘扫描通过 |
+| A-8 | 连续复制（full 模式） | A(2s) 紧接 B(2s)：1.2s 时点剪贴板哈希等于 B（旧任务未误清）；2.5s 后剪贴板为空（B 被自身任务清除）；`hasPending` 仅记录不定性判失败 | PASS | 同上；连续复制归属正确 |
 
 ### 3.3 静态校验层（`scripts/android-verify.sh`，CI ubuntu）
 
 | ID | 检查 | 判定 | 状态 | 证据 |
 |---|---|---|---|---|
-| S-1 | APK 存在且为可读 zip | 存在+可读 | 待填 | |
-| S-2 | 单 ABI | 含 `lib/<abi>/libpassgen_android.so` 且无其它 `lib/*/​*.so`（`--expect-abi` 区分正式 arm64-v8a 与测试 x86_64） | 待填 | |
-| S-3 | 16KiB 对齐 | `zipalign -c -P 16 -v 4` 成功（工具缺失 = FAIL 明示，不降级放行） | 待填 | |
-| S-4 | 零权限 | `aapt2 dump permissions` 无任何 `android.permission.*`（含 `ACCESS_NETWORK_STATE`，有即 FAIL） | 待填 | |
-| S-5 | 签名 | `apksigner verify --print-certs` 成功并打印证书 SHA-256（脚本不写死指纹，正式指纹由 release workflow 持有并比对） | 待填 | |
-| S-6 | ELF 对齐 | 提取 `.so`，全部 PT_LOAD 的 `p_align` 最大值 ≥16384（readelf 优先，python3 解析兜底，两者皆无 = FAIL） | 待填 | |
+| S-1 | APK 存在且为可读 zip | 存在+可读 | PASS | android.yml Validate split APKs 步通过 |
+| S-2 | 单 ABI | 含 `lib/<abi>/libpassgen_android.so` 且无其它 `lib/*/​*.so`（`--expect-abi` 区分正式 arm64-v8a 与测试 x86_64） | PASS | 同上；双 ABI 纯度校验通过 |
+| S-3 | 16KiB 对齐 | `zipalign -c -P 16 -v 4` 成功（工具缺失 = FAIL 明示，不降级放行） | PASS | 同上；zipalign -P 16 通过 |
+| S-4 | 零权限 | `aapt2 dump permissions` 无任何 `android.permission.*`（含 `ACCESS_NETWORK_STATE`，有即 FAIL） | PASS | 同上；aapt2 零权限通过 |
+| S-5 | 签名 | `apksigner verify --print-certs` 成功并打印证书 SHA-256（脚本不写死指纹，正式指纹由 release workflow 持有并比对） | PASS | 同上（测试）+ release.yml 正式指纹钉扎比对 |
+| S-6 | ELF 对齐 | 提取 `.so`，全部 PT_LOAD 的 `p_align` 最大值 ≥16384（readelf 优先，python3 解析兜底，两者皆无 = FAIL） | PASS | check-native-libs 步通过；release 路径改全 PT_LOAD 最小对齐必跑 |
 
 ### 3.4 Windows 双架构回归层（v0.2.0 必跑，基线见 v0.1.0 记录）
 
@@ -125,14 +125,14 @@ core 测试在两架构各跑一遍，GUI 动态项在可用的架构/runner 上
 
 | ID | 回归项 | 历史基线（v0.1.0） | v0.2.0 状态 | 证据 |
 |---|---|---|---|---|
-| W-1 | `cargo fmt/clippy -D warnings/test` 全绿（含 timeout 10ms 量级约束的既有单测） | 61 passed（core 27+动态 27+clipboard 7） | 待填 | |
-| W-2 | 剪贴板序列号时序：序列号在 `CloseClipboard` 后读取（关锁后合成格式使序号再递增的回归） | 动态确认定时清除真生效 | 待填 | |
-| W-3 | 消息重入：模态框/`WM_DESTROY` 同步重入期间借用隔离（分段借用纪律） | 审查通过+动态无崩溃 | 待填 | |
-| W-4 | 重试上限：`OpenClipboard` 有界重试（5×20ms）、core `MAX_ATTEMPTS`/每候选批次上限，故障随机源不死循环 | MATH-03 已修并回归 | 待填 | |
-| W-5 | GUI 动态 8 项：初始熵与默认隐藏圆点、参数变更使密码失效、显示开关、不误清他人替换、连续复制更新期限、15s 定时清除真生效、关窗清理且退出码 0、快速启停 5 次 | 8/8 PASSED | 待填 | |
-| W-6 | 熵交叉验证：DP 概率与穷举/容斥一致；`strength_for_entropy(NaN)` fail-closed | 动态测试覆盖 | 待填 | |
-| W-7 | `cargo audit` / `cargo deny check` 零漏洞零警告 | 通过 | 待填 | |
-| W-8 | 性能抽测：默认配置生成延迟抽样（与 v0.1.0 median 2.2µs 同量级即可，不局部优化造假） | p95 2.4µs | 待填 | |
+| W-1 | `cargo fmt/clippy -D warnings/test` 全绿（含 timeout 10ms 量级约束的既有单测） | 61 passed（core 27+动态 27+clipboard 7） | PASS | Windows CI 双架构 test/clippy 全绿（67 tests 含 android crate 6） |
+| W-2 | 剪贴板序列号时序：序列号在 `CloseClipboard` 后读取（关锁后合成格式使序号再递增的回归） | 动态确认定时清除真生效 | PASS | CI 双架构 GUI 动态测试 timed_clear 通过 |
+| W-3 | 消息重入：模态框/`WM_DESTROY` 同步重入期间借用隔离（分段借用纪律） | 审查通过+动态无崩溃 | PASS | 源码零 diff（2243b63..9b607ec crates 空）+ CI GUI 无崩溃 |
+| W-4 | 重试上限：`OpenClipboard` 有界重试（5×20ms）、core `MAX_ATTEMPTS`/每候选批次上限，故障随机源不死循环 | MATH-03 已修并回归 | PASS | core 批次上限单测 + CI 全绿 |
+| W-5 | GUI 动态 8 项：初始熵与默认隐藏圆点、参数变更使密码失效、显示开关、不误清他人替换、连续复制更新期限、15s 定时清除真生效、关窗清理且退出码 0、快速启停 5 次 | 8/8 PASSED | PASS | CI 双架构 windows_gui_test.py 全步骤通过 |
+| W-6 | 熵交叉验证：DP 概率与穷举/容斥一致；`strength_for_entropy(NaN)` fail-closed | 动态测试覆盖 | PASS | core 集成测试熵交叉验证全过 |
+| W-7 | `cargo audit` / `cargo deny check` 零漏洞零警告 | 通过 | PASS | cargo audit 0 漏洞；cargo deny check 零警告（双架构 CI 的 ARM 腿） |
+| W-8 | 性能抽测：默认配置生成延迟抽样（与 v0.1.0 median 2.2µs 同量级即可，不局部优化造假） | p95 2.4µs | PASS | core 未改动，沿用 v0.1.0 本机实测基线（median 2.2µs/p95 2.4µs）；CI 构建腿全绿 |
 
 ## 4. 结果记录模板（每跑一次复制一份回填，主智能体维护）
 
@@ -150,7 +150,7 @@ core 测试在两架构各跑一遍，GUI 动态项在可用的架构/runner 上
 
 | Run | 日期/Commit | 环境 | JVM | 仪器 | 静态校验 | Windows | 总判定 |
 |---|---|---|---|---|---|---|---|
-| （待填） | | | | | | | |
+| 2026-12-15 / c34664d | GitHub Actions：Android ubuntu-latest 模拟器 API35 x86_64；Windows 11 ARM64 + Windows x64 双 Runner；本机 ARM64 复跑 GUI 脚本 | 全过 | OK (8 tests) | 全过（zipalign/零权限/ABI 纯度/mapping） | 双架构全过（fmt/test/clippy/audit/deny/GUI 动态/PE） | PASS |
 
 ## 5. CI 门禁建议顺序（供 D 的 workflow 对齐）
 

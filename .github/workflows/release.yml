@@ -276,11 +276,11 @@ jobs:
           # 单行空格分隔（v3 多行输入实测会被整块当单个包名；v4 同步采用此格式防回归）
           packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358
 
-      - name: Install rustup stable + aarch64-linux-android target
+      - name: Install rustup stable + Android targets (arm64 + x86_64 for dual-ABI cargo-ndk build)
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
