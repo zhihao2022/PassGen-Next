@@ -147,6 +147,14 @@ class PassGenInstrumentation : Instrumentation() {
     override fun onStart() {
         super.onStart()
         mainHandler = Handler(Looper.getMainLooper())
+        // 入口心跳：先发一条状态，证明 onStart 已进入（便于 CI 定位挂起阶段）。
+        try {
+            val hello = Bundle()
+            hello.putString("stream", "PassGenInstrumentation onStart entered\n")
+            sendStatus(1, hello)
+        } catch (_: Throwable) {
+            // 忽略上报失败，后续编排继续。
+        }
         val requested = savedArguments?.getString("mode")?.trim()?.lowercase()
         mode = if (requested == "quick") "quick" else "full"
         isQuick = mode == "quick"
@@ -205,9 +213,13 @@ class PassGenInstrumentation : Instrumentation() {
         val monitor = ActivityMonitor(MAIN_ACTIVITY_CLASS, null, false)
         addMonitor(monitor)
         try {
-            val started: Activity? = startActivitySync(intent)
+            // 不用无超时的 startActivitySync（run 49458844879 实测其可无限挂起且
+            // 零输出）：异步 startActivity + 监视器限时等待，超时按启动失败记录，
+            // 后续逐项 FAIL 而非整场挂死。
+            startActivity(intent)
+            val started = monitor.waitForActivityWithTimeout(MONITOR_TIMEOUT_MS) as? Activity
+                ?: throw AssertionError("MainActivity not started within ${MONITOR_TIMEOUT_MS}ms")
             currentActivity = started
-                ?: (monitor.waitForActivityWithTimeout(MONITOR_TIMEOUT_MS) as? Activity)
         } finally {
             removeMonitor(monitor)
         }

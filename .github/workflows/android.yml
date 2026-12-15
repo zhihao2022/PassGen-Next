@@ -42,7 +42,7 @@ jobs:
   build-and-test:
     name: build-and-test (ubuntu, arm64+x86_64)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       # ---- 工具链安装（全部 pin 完整 commit SHA，tag 见行尾注释） ----
       - name: Checkout

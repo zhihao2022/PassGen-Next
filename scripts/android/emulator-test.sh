@@ -20,7 +20,9 @@ echo "androidTest apk: $TEST_APK"
 test -f "$TEST_APK"
 adb install -r "$TEST_APK"
 adb logcat -c
-adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
+# timeout 兜底：仪器进程挂起时在 10 分钟后终止 adb 客户端并走失败判定，
+# 避免整场 CI 作业挂满平台上限（run 49458844879 实测无此兜底时挂 90 分钟）。
+timeout 600 adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
 INST_STATUS="${PIPESTATUS[0]}"
 sleep 2
 adb logcat -d > test-artifacts/logcat.txt || true
