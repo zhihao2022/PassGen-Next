@@ -6,14 +6,20 @@
 set -ex
 mkdir -p test-artifacts
 adb install -r "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk"
+echo "--- smoke launch RELEASE MainActivity ---"
+adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
+adb shell am force-stop com.zhihao2022.passgennext
+# 功能仪器测试跑 debug 变体（release 的 R8 会裁剪测试引用的 Kotlin 标准库方法，
+# 见 android.yml Debug-sign 步骤说明）；原生 .so 为同一 release 构建产物。
+DEBUG_APK="$RUNNER_TEMP/app-x86_64-debug-debugsigned.apk"
+test -f "$DEBUG_APK"
+adb install -r "$DEBUG_APK"
 # androidTest APK 已在前一步用同一 debug 密钥重签（见 android.yml Debug-sign 步骤）
 TEST_APK="$RUNNER_TEMP/app-androidtest-debugsigned.apk"
 echo "androidTest apk: $TEST_APK"
 test -f "$TEST_APK"
 adb install -r "$TEST_APK"
 adb logcat -c
-echo "--- smoke launch MainActivity ---"
-adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
 adb shell am instrument -w -r com.zhihao2022.passgennext.test/com.zhihao2022.passgennext.PassGenInstrumentation 2>&1 | tee test-artifacts/instrument.log
 INST_STATUS="${PIPESTATUS[0]}"
 sleep 2

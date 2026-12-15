@@ -223,6 +223,21 @@ jobs:
             "$RUNNER_TEMP/app-androidtest-aligned.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/app-androidtest-debugsigned.apk" \
             | tee -a "$RUNNER_TEMP/debug-cert.txt"
+          # 仪器功能测试针对 debug 变体：release(R8) 变体中测试用到的 Kotlin
+          # 标准库方法被优化裁剪，Instrumentation 类初始化会 NoClassDefFoundError
+          # （run 49458209253 实测 CollectionsKt.listOf）。release 变体在模拟器
+          # 脚本中先做冒烟启动验收，功能仪器测试跑同代码的 debug 变体（原生 .so
+          # 仍为 release profile 构建），两者由同一 debug 密钥签署可叠装。
+          DEBUG_APK_SRC="$(ls android-app/app/build/outputs/apk/debug/app-x86_64-debug.apk | head -n 1)"
+          test -n "$DEBUG_APK_SRC"
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$DEBUG_APK_SRC" "$RUNNER_TEMP/app-x86_64-debug-aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$DEBUG_KS" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$RUNNER_TEMP/app-x86_64-debug-debugsigned.apk" \
+            "$RUNNER_TEMP/app-x86_64-debug-aligned.apk"
           mkdir -p test-artifacts
           cp "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
              "test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk"
