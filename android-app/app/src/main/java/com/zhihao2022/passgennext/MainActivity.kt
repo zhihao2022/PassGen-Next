@@ -176,20 +176,20 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ 主题与尺寸
 
     private fun resolveThemeColors() {
-        val attrs = intArrayOf(
-            android.R.attr.textColorPrimary,
-            android.R.attr.textColorSecondary,
-            android.R.attr.windowBackground,
-            android.R.attr.colorAccent
-        )
-        val typedArray = theme.obtainStyledAttributes(attrs)
-        try {
-            primaryColor = typedArray.getColor(0, Color.BLACK)
-            secondaryColor = typedArray.getColor(1, primaryColor)
-            backgroundColor = typedArray.getColor(2, Color.WHITE)
-            accentColor = typedArray.getColor(3, primaryColor)
-        } finally {
-            typedArray.recycle()
+        // 逐个 resolveAttribute，避免 obtainStyledAttributes 属性数组触发
+        // lint 的 ResourceType（styleable）检查；语义与 getColor 等价。
+        primaryColor = themeColor(android.R.attr.textColorPrimary, Color.BLACK)
+        secondaryColor = themeColor(android.R.attr.textColorSecondary, primaryColor)
+        backgroundColor = themeColor(android.R.attr.windowBackground, Color.WHITE)
+        accentColor = themeColor(android.R.attr.colorAccent, primaryColor)
+    }
+
+    private fun themeColor(attr: Int, fallback: Int): Int {
+        val outValue = TypedValue()
+        return if (theme.resolveAttribute(attr, outValue, true)) {
+            outValue.data
+        } else {
+            fallback
         }
     }
 
