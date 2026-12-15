@@ -764,7 +764,8 @@ class PassGenInstrumentationTest {
                 Assert.assertTrue(
                     "ui flow: shown display is not plaintext " +
                         "(showChecked=$showCheckedAfterClick len=${text.length} " +
-                        "bullets=${isBulletOnly(text)})",
+                        "bullets=${isBulletOnly(text)} " +
+                        "outOfRangeCodes=${text.filter { it.code !in 0x21..0x7E }.map { it.code }.distinct().sorted()})",
                     !isBulletOnly(text) && text.none { it.code !in 0x21..0x7E }
                 )
                 text.length

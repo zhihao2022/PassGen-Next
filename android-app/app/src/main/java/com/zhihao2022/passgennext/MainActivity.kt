@@ -670,10 +670,13 @@ class MainActivity : Activity() {
             return
         }
         if (showPassword) {
-            // 用副本 setText，副本用后立即清零且不保留长持引用。
+            // 先转 String 再交给 TextView：TextView 可能保留传入的 char[] 引用，
+            // 直接喂数组并随后清零会把已显示文本毁成 NUL（CI 仪器测试实测）。
+            // String 副本由 TextView 内部持有（不可清零的披露见类头注释），
+            // 临时 CharArray 副本在 finally 中清零。
             val shownCopy = current.copyOf()
             try {
-                passwordView.setText(shownCopy, 0, shownCopy.size)
+                passwordView.setText(String(shownCopy))
             } finally {
                 Arrays.fill(shownCopy, '\u0000')
             }
