@@ -14,6 +14,10 @@ adb shell am force-stop com.zhihao2022.passgennext
 DEBUG_APK="$RUNNER_TEMP/app-x86_64-debug-debugsigned.apk"
 test -f "$DEBUG_APK"
 adb install -r "$DEBUG_APK"
+# debug 变体冒烟启动：触发首次 dex 加载/验证，避免仪器进程内慢速首载表象为挂起
+echo "--- smoke launch DEBUG MainActivity ---"
+adb shell am start -W -n com.zhihao2022.passgennext/.MainActivity
+adb shell am force-stop com.zhihao2022.passgennext
 # androidTest APK 已在前一步用同一 debug 密钥重签（见 android.yml Debug-sign 步骤）
 TEST_APK="$RUNNER_TEMP/app-androidtest-debugsigned.apk"
 echo "androidTest apk: $TEST_APK"
