@@ -258,8 +258,8 @@ class PassGenInstrumentation : Instrumentation() {
         val total = results.size
         val allPass = total > 0 && results.all { it.status == "PASS" }
         val code = if (allPass) RESULT_CODE_OK else RESULT_CODE_FAILURE
+        val bundle = Bundle()
         try {
-            val bundle = Bundle()
             val stream = StringBuilder()
             stream.append("PassGenInstrumentation mode=").append(mode)
                 .append(" passed=").append(passed).append('/').append(total).append('\n')
@@ -279,7 +279,7 @@ class PassGenInstrumentation : Instrumentation() {
             // finish() below is still required.
         }
         try {
-            finish(code)
+            finish(code, bundle)
         } catch (_: Throwable) {
             // Nothing else can be done if the framework refuses finish.
         }
@@ -771,7 +771,7 @@ class PassGenInstrumentation : Instrumentation() {
             val root = rootOf(activity)
             val viewsBefore = collectViews(root)
             val beforeTexts = viewsBefore.filterIsInstance<TextView>()
-                .associateBy({ it }, { textOf(it) })
+                .associateBy({ it as View }, { textOf(it) })
             val generate = findGenerateButton(activity, viewsBefore)
                 ?: throw AssertionError("generate button not found by text/id")
             generate.performClick()
@@ -967,7 +967,7 @@ class PassGenInstrumentation : Instrumentation() {
         val root = rootOf(activity)
         val viewsBefore = collectViews(root)
         val beforeTexts = viewsBefore.filterIsInstance<TextView>()
-            .associateBy({ it }, { textOf(it) })
+            .associateBy({ it as View }, { textOf(it) })
         val generate = findGenerateButton(activity, viewsBefore)
             ?: throw AssertionError("generate button not found by text/id")
         generate.performClick()
