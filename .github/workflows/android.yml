@@ -182,6 +182,17 @@ jobs:
           set -eux
           BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
           DEBUG_KS="$HOME/.android/debug.keystore"
+          # 构建缓存命中时 AGP 可能未生成 debug.keystore；缺失则现场生成标准
+          # Android debug 密钥库（仅供模拟器测试签名，与正式 Release 签名无关）。
+          if [ ! -f "$DEBUG_KS" ]; then
+            echo "debug.keystore missing (build cache hit); generating standard TEST debug keystore"
+            mkdir -p "$(dirname "$DEBUG_KS")"
+            KEYTOOL="${JAVA_HOME:+$JAVA_HOME/bin/keytool}"
+            if [ -z "$KEYTOOL" ] || [ ! -x "$KEYTOOL" ]; then KEYTOOL=keytool; fi
+            "$KEYTOOL" -genkeypair -keystore "$DEBUG_KS" -storetype PKCS12 \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" -storepass android -keypass android
+          fi
           test -f "$DEBUG_KS"
           X86_APK="$(ls android-app/app/build/outputs/apk/release/app-x86_64-release*.apk | head -n 1)"
           echo "input test apk (unsigned): $X86_APK"
