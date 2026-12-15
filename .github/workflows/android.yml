@@ -240,7 +240,7 @@ jobs:
             "$RUNNER_TEMP/app-x86_64-debug-aligned.apk"
           mkdir -p test-artifacts
           cp "$RUNNER_TEMP/app-x86_64-release-debugsigned.apk" \
-             "test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk"
+             "test-artifacts/PassGen-Next-0.2.1-x86_64-test-debugsigned.apk"
           cp "$RUNNER_TEMP/debug-cert.txt" test-artifacts/debug-cert.txt
           echo "NOTE: above certificate is the DEBUG test certificate only." | tee -a test-artifacts/debug-cert.txt
 
@@ -271,8 +271,8 @@ jobs:
       - name: Upload x86_64 TEST APK (debug-signed, unsigned-origin release test build)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: PassGen-Next-0.2.0-x86_64-test-debugsigned
-          path: test-artifacts/PassGen-Next-0.2.0-x86_64-test-debugsigned.apk
+          name: PassGen-Next-0.2.1-x86_64-test-debugsigned
+          path: test-artifacts/PassGen-Next-0.2.1-x86_64-test-debugsigned.apk
           if-no-files-found: error
 
       - name: Upload emulator logs and debug-cert fingerprint (always, for diagnosis)

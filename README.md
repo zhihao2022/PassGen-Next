@@ -30,9 +30,9 @@ Android 端为原生单 Activity 界面，包含同一组要素：长度滑块�
 
 | 平台 | 架构 | 正式发行资产 | 系统要求 |
 |---|---|---|---|
-| Windows | ARM64（aarch64-pc-windows-msvc） | `PassGen-Next-v0.2.0-windows-arm64.exe` | Windows 11 on ARM64 |
-| Windows | x64（x86_64-pc-windows-msvc） | `PassGen-Next-v0.2.0-windows-x64.exe` | 64 位 Windows |
-| Android | ARM64-v8a | `PassGen-Next-v0.2.0-android-arm64-v8a.apk` | Android 10 或更高（API 29+） |
+| Windows | ARM64（aarch64-pc-windows-msvc） | `PassGen-Next-v0.2.1-windows-arm64.exe` | Windows 11 on ARM64 |
+| Windows | x64（x86_64-pc-windows-msvc） | `PassGen-Next-v0.2.1-windows-x64.exe` | 64 位 Windows |
+| Android | ARM64-v8a | `PassGen-Next-v0.2.1-android-arm64-v8a.apk` | Android 10 或更高（API 29+） |
 | Android | x86_64 | 仅测试构建（CI artifact，不纳入 Release） | 模拟器等测试环境 |
 
 - Windows 两版均为免安装单文件：直接运行 exe 即可，无需安装器。
@@ -42,11 +42,11 @@ Android 端为原生单 Activity 界面，包含同一组要素：长度滑块�
 
 ## 下载与校验
 
-从本仓库 GitHub Releases 下载对应平台的正式资产（文件名中的 `v0.2.0` 随发布版本替换），并用同包附件 `SHA256SUMS.txt` 校验完整性。例如在 PowerShell 中校验两个 Windows exe：
+从本仓库 GitHub Releases 下载对应平台的正式资产（文件名中的版本号随发布版本替换），并用同包附件 `SHA256SUMS.txt` 校验完整性。例如在 PowerShell 中校验两个 Windows exe：
 
 ```powershell
-Get-FileHash .\PassGen-Next-v0.2.0-windows-arm64.exe -Algorithm SHA256
-Get-FileHash .\PassGen-Next-v0.2.0-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\PassGen-Next-v0.2.1-windows-arm64.exe -Algorithm SHA256
+Get-FileHash .\PassGen-Next-v0.2.1-windows-x64.exe -Algorithm SHA256
 ```
 
 比对结果应与 `SHA256SUMS.txt` 中同名行的哈希一致。在装有 `sha256sum` 的环境（Linux / macOS 等），对三个正式资产统一用 `sha256sum -c SHA256SUMS.txt` 校验（含 Android APK 一行）。
@@ -59,7 +59,7 @@ Get-FileHash .\PassGen-Next-v0.2.0-windows-x64.exe -Algorithm SHA256
 ## Android 安装
 
 - 设备要求：ARM64-v8a 架构、Android 10（API 29）或更高版本。
-- 从 Release 页下载 `PassGen-Next-v0.2.0-android-arm64-v8a.apk`，允许安装来自未知来源的应用后直接安装。
+- 从 Release 页下载 `PassGen-Next-v0.2.1-android-arm64-v8a.apk`，允许安装来自未知来源的应用后直接安装。
 - 该 APK 为正式发行版：由项目专用固定密钥签名，正式证书指纹以同包附件 `apksigner-cert.txt`（`apksigner verify --print-certs` 输出）为准。
 - 覆盖安装：后续正式版保持同一签名与 applicationId，可直接覆盖安装原地升级。本应用不持久化密码或使用数据，覆盖升级不涉及密码数据迁移；若某版本签名指纹与已公布正式指纹不一致，不要覆盖安装，请按 `SECURITY.md` 的渠道反馈。
 
@@ -91,8 +91,8 @@ target\x86_64-pc-windows-msvc\release\PassGen-Next.exe
 正式 Release 附件的命名（版本号取自发布 tag）示例：
 
 ```powershell
-Copy-Item .\target\aarch64-pc-windows-msvc\release\PassGen-Next.exe .\PassGen-Next-v0.2.0-windows-arm64.exe
-Copy-Item .\target\x86_64-pc-windows-msvc\release\PassGen-Next.exe .\PassGen-Next-v0.2.0-windows-x64.exe
+Copy-Item .\target\aarch64-pc-windows-msvc\release\PassGen-Next.exe .\PassGen-Next-v0.2.1-windows-arm64.exe
+Copy-Item .\target\x86_64-pc-windows-msvc\release\PassGen-Next.exe .\PassGen-Next-v0.2.1-windows-x64.exe
 ```
 
 ### Android

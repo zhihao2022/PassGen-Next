@@ -1,4 +1,4 @@
-# PassGen-Next v0.2.0 第三方许可证声明
+# PassGen-Next v0.2.1 第三方许可证声明
 
 本文件由构建时 `Cargo.lock` 与本机 cargo registry 中的许可证文件自动整理生成（2026-12-15）。Windows ARM64 与 x64 链接的外部 crate 集合相同（仅目标库不同）；Android `.so` 链接集合按 `aarch64-linux-android` 目标单独列出。
 

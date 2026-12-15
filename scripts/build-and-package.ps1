@@ -23,7 +23,7 @@
          <OutputDir>\PassGen-Next-v<Version>-windows-<arch>.exe.sha256
          in sha256sum-compatible format:
              <lowercase-hex-sha256><two spaces>PassGen-Next-v<Version>-windows-<arch>.exe
-         With defaults this is PassGen-Next-v0.2.0-windows-arm64.exe.
+         With defaults this is PassGen-Next-v0.2.1-windows-arm64.exe.
       7. Print the artifact size (bytes and MB), SHA256 and PE Machine
          value for the acceptance record.
 
@@ -58,11 +58,11 @@
     (default, arch label 'arm64', expected PE Machine 0xAA64) or
     'x86_64-pc-windows-msvc' (arch label 'x64', expected PE Machine
     0x8664). With no parameters the behaviour is the historical ARM64
-    flow, except the deliverable version default is now 0.2.0.
+    flow, except the deliverable version default is now 0.2.1.
 
 .PARAMETER Version
     Deliverable version string used in the output file name
-    PassGen-Next-v<Version>-windows-<arch>.exe. Default: 0.2.0.
+    PassGen-Next-v<Version>-windows-<arch>.exe. Default: 0.2.1.
     Must be a plain version token (letters/digits/dot/dash/underscore,
     no path separators).
 
@@ -79,7 +79,7 @@
     Requires Rust (rustup) with cargo/rustc on PATH. Installing the
     requested target (only if not already installed) requires network
     access. Runs under $ErrorActionPreference='Stop'.
-    Note: -Version (default '0.2.0') is the deliverable version and
+    Note: -Version (default '0.2.1') is the deliverable version and
     must be kept in sync with the [workspace.package] version in the
     root Cargo.toml by whoever cuts the release; this script does not
     read or rewrite Cargo.toml.
@@ -101,7 +101,7 @@ param(
     [string]$Target = 'aarch64-pc-windows-msvc',
 
     [Parameter(Mandatory = $false)]
-    [string]$Version = '0.2.0'
+    [string]$Version = '0.2.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -131,7 +131,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     throw 'build-and-package.ps1: -OutputDir must not be empty.'
 }
 if ([string]::IsNullOrWhiteSpace($Version) -or $Version -notmatch '^[A-Za-z0-9][A-Za-z0-9.\-_]*$') {
-    throw "build-and-package.ps1: -Version must be a plain version token such as '0.2.0' (letters/digits/dot/dash/underscore, no path separators), got '$Version'."
+    throw "build-and-package.ps1: -Version must be a plain version token such as '0.2.1' (letters/digits/dot/dash/underscore, no path separators), got '$Version'."
 }
 
 # --- Resolve repo root from this script's location -----------------------

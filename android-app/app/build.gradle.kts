@@ -37,8 +37,8 @@ android {
         applicationId = "com.zhihao2022.passgennext"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
 
         // 标准 AndroidX Test Runner（自定义 Instrumentation 子类已在 API35 模拟器
         // 实测卡在绑定阶段零输出挂起，改用此标准 Runner + JUnit4，见
