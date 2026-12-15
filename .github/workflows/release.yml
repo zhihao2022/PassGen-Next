@@ -349,6 +349,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/passgen-release.keystore"
+          chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon
 
       # Android 依赖清单（SBOM 的 Android 部分），随 artifact 交 publish job 装入 Release。
