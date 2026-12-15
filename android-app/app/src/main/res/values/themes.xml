@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 平台主题 DayNight 自适应：白天 = android:Theme.Material.Light.NoActionBar，
-         夜间（values-night）= android:Theme.Material.NoActionBar（深色）。
-         平台 android:Theme.Material.NoActionBar 本身恒为深色，不自适应，故必须用 DayNight 变体。 -->
-    <style name="Theme.PassGenNext" parent="android:Theme.Material.DayNight.NoActionBar" />
+    <!-- DayNight 自适应由资源限定符实现：默认（values/）为浅色父主题，
+         values-night/ 为深色父主题。平台 android:Theme.Material.DayNight.*
+         在 compileSdk 35 的公开资源中不存在（AAPT 实测），故不用该名。 -->
+    <style name="Theme.PassGenNext" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

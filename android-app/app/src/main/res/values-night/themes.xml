@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 夜间变体：深色 Material 父主题（与 values/themes.xml 同名同风格） -->
+    <style name="Theme.PassGenNext" parent="android:Theme.Material.NoActionBar" />
+</resources>
