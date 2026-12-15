@@ -6,5 +6,5 @@ license.workspace = true
 description = "Core password generation, charset and entropy (no platform APIs, no unsafe)"
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 zeroize = "1.8"
