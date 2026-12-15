@@ -1,0 +1,7 @@
+/target/
+/dist/
+/dist-artifact/
+*.exe
+*.sha256
+SHA256SUMS
+# Cargo.lock 是工作区锁定文件，必须入库（不得忽略）

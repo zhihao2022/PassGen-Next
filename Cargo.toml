@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/passgen-core", "crates/passgen-windows"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Lightweight offline strong password generator for Windows ARM64"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false

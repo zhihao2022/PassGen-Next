@@ -1,0 +1,42 @@
+# cargo-deny 配置（与 CI 中的 `cargo deny check` 对应）。
+# 文档: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+#
+# 策略基调: 依赖极少（getrandom、zeroize、windows-sys 及传递依赖），
+# 只接受宽松许可；windows-sys / windows-targets 本身为 MIT 或 Apache-2.0，
+# 不要把它们误杀。新增依赖时如触发许可拒绝，先审查来源 crate 的许可
+# 文本再逐项加入 allow，不要改成全部放行。
+
+[advisories]
+# 数据库源使用 cargo-deny 默认的 RustSec advisory DB
+# （默认 db-urls = ["https://github.com/RustSec/advisory-db"]），此处不覆盖。
+# 现行版本中 vulnerability 等字段已移除，漏洞默认即报错，不在此重设。
+yanked = "deny"
+# ignore = []  # 仅在有具体 advisory 且有书面理由时逐项加入，并写明 reason。
+
+[licenses]
+# 许可清单保持最小：只列当前依赖图实际遇到的许可。新增依赖若带来
+# 新许可，先审查其许可文本再逐项加入，不要预批未使用的许可。
+# unused-allowed-license = "deny" 保证清单中每一项都被实际使用，
+# 防止宽松名单随时间腐烂（旧版 licenses.unused-default 已移除）。
+unused-allowed-license = "deny"
+
+# 未列入 allow 的许可默认拒绝（现行版本已移除 default / unlicensed /
+# copyleft 等旧字段，写上会报错，故不要加回）。
+allow = [
+    "MIT",                            # windows-sys 等（MIT OR Apache-2.0 双授权任一满足即可）
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # getrandom 的 wasi 目标传递依赖；此项与裸 Apache-2.0 是不同的 SPDX 标识
+]
+# 若将来 `cargo deny check` 报出新的 SPDX 标识，应审查该 crate 及其许可
+# 文本、确认可接受后逐项加入上面列表并附注释，不要使用 LicenseRef 通配放行。
+
+[bans]
+multiple-versions = "deny"
+# windows-sys 为版本敏感的已知现象：若将来出现多版本，先看 cargo-deny
+# 报告再决定是否为特定 crate 加 skip / skip-tree，不要预先静默忽略。
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# 只允许默认 crates.io 源（及本 workspace 的 path 依赖）；未知 registry
+# 与 git 依赖一律拒绝，与“离线、最小依赖”的定位保持一致。

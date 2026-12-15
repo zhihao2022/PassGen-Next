@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: fmt
+    # rustfmt 的结果与目标架构无关, 用可用性最广的 windows-latest 即可,
+    # 避免占用稀缺的 ARM runner; 工具链仍按 rustup stable 安装并带上
+    # aarch64-pc-windows-msvc target, 与其它 job 保持一致。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install rustup stable + aarch64 target + rustfmt
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+          components: rustfmt
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 原生 ARM64: runner 本机工具链即 aarch64-pc-windows-msvc,
+          # cargo test --workspace 生成并直接运行 ARM64 测试二进制。
+          - os: windows-11-arm
+          # 兼容/回退腿: windows-latest (x64) 上按本机目标构建并测试,
+          # 同时保证 windows-11-arm runner 不可用时 CI 仍有覆盖。
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install rustup stable + aarch64 target + clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+          components: clippy
+
+      - name: cargo test
+        run: cargo test --locked --workspace
+
+      - name: cargo clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # cargo audit / cargo deny 的结果与宿主架构无关, 只在 ARM 腿执行一次,
+      # 避免两条矩阵腿重复安装与重复检查。以下步骤都不配置容错继续:
+      # 审计或许可检查失败时应让该 job 明确失败。
+      # 注: ARM runner 上若无预编译工具二进制, taiki-e/install-action
+      # 会按其默认 fallback (cargo-binstall, 再退 cargo install) 源构建。
+      - name: Install cargo-audit
+        if: matrix.os == 'windows-11-arm'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
+        if: matrix.os == 'windows-11-arm'
+        run: cargo audit
+
+      - name: Install cargo-deny
+        if: matrix.os == 'windows-11-arm'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: cargo deny check
+        if: matrix.os == 'windows-11-arm'
+        run: cargo deny check
+
+  build-release:
+    name: build-release (aarch64-pc-windows-msvc)
+    needs: [fmt, test]
+    # 用原生 ARM64 runner 构建, 避免在 x64 runner 上交叉编译
+    # aarch64-pc-windows-msvc 时缺少对应 MSVC 工具链的问题。
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install rustup stable + aarch64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+
+      - name: Build release
+        run: cargo build --locked --release --target aarch64-pc-windows-msvc -p passgen-windows
+
+      - name: Verify artifact exists
+        shell: pwsh
+        run: |
+          $exe = 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "构建产物不存在: $exe"
+          }
+          Write-Host "Found: $exe ($((Get-Item -LiteralPath $exe).Length) bytes)"
+
+      # 可移植的 PE 校验: DOS 头 0x3c 处的 e_lfanew 指向 PE 签名,
+      # 紧随其后的 COFF 头首个字段即 Machine, ARM64 应为 0xAA64。
+      # 不依赖 dumpbin / Visual Studio 是否可用。
+      - name: Verify PE Machine is ARM64 (0xAA64)
+        shell: pwsh
+        run: |
+          $exe = 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe'
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
+          if ($bytes.Length -lt 64) {
+            throw 'exe 过小, 不是有效 PE 文件'
+          }
+          $peOffset = [BitConverter]::ToUInt32($bytes, 0x3c)
+          if ($peOffset + 6 -gt $bytes.Length) {
+            throw 'PE 头偏移超出文件范围'
+          }
+          $signature = [BitConverter]::ToUInt32($bytes, [int]$peOffset)
+          if ($signature -ne 0x4550) {
+            throw ('PE 签名不匹配, 不是有效 PE 文件: 0x{0:X8}' -f $signature)
+          }
+          $machine = [BitConverter]::ToUInt16($bytes, [int]$peOffset + 4)
+          if ($machine -ne 0xAA64) {
+            throw ('PE Machine = 0x{0:X4}, 期望 0xAA64 (ARM64)' -f $machine)
+          }
+          Write-Host 'PE Machine OK: 0xAA64 (ARM64)'
+
+      - name: Stage exe and SHA256SUMS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'dist-artifact' | Out-Null
+          Copy-Item -LiteralPath 'target\aarch64-pc-windows-msvc\release\PassGen-Next.exe' -Destination 'dist-artifact\PassGen-Next.exe' -Force
+          $hash = (Get-FileHash -LiteralPath 'dist-artifact\PassGen-Next.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          # 标准 sha256sum 格式: "<hash><两个空格><filename>"
+          "$hash  PassGen-Next.exe" | Set-Content -Encoding ascii -Path 'dist-artifact\SHA256SUMS'
+          Get-Content -Path 'dist-artifact\SHA256SUMS'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PassGen-Next-aarch64-pc-windows-msvc
+          path: dist-artifact/
+          if-no-files-found: error
