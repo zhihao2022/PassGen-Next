@@ -1,7 +1,7 @@
 # 版本组合全批锁定：JDK 17 / Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21
 # compileSdk/targetSdk=35、minSdk=29（见 app/build.gradle.kts）
 [versions]
-agp = "8.7.3"
+agp = "9.5.3"
 kotlin = "2.0.21"
 junit = "4.13.2"
 # 标准 AndroidX Test Runner 组合：ext-junit 1.2.1 与 core/runner 1.6.1 配套
